@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>La Bàn Năng Lực — Đánh Giá 3 Vai Trò &amp; Mini-Game Trắc Nghiệm</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="gate-locked">
+  <div class="bg-grid" aria-hidden="true"></div>
+
+  <!-- MANDATORY NAME GATE OVERLAY -->
+  <div id="name-gate-overlay" class="gate-overlay" role="dialog" aria-modal="true" aria-labelledby="gate-title">
+    <div class="gate-card">
+      <div class="gate-logo" aria-hidden="true">
+        <svg viewBox="0 0 28 28" fill="none">
+          <polygon points="14,2 26,22 2,22" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" />
+          <circle cx="14" cy="15" r="3.2" fill="currentColor" />
+        </svg>
+      </div>
+      <span class="eyebrow">Yêu cầu định danh</span>
+      <h1 id="gate-title">Chào mừng đến với La Bàn Năng Lực</h1>
+      <p class="gate-desc">
+        Vui lòng nhập tên của bạn để tiếp tục truy cập website, làm bài đánh giá 10 câu và tự động lưu kết quả vào bảng nhóm / Google Sheet.
+      </p>
+      <form id="name-gate-form" class="gate-form" novalidate>
+        <div class="form-group">
+          <label for="gate-name-input">Họ và tên của bạn <span class="req-star">*</span></label>
+          <input
+            type="text"
+            id="gate-name-input"
+            maxlength="40"
+            placeholder="Ví dụ: Nguyễn Minh Anh"
+            autocomplete="name"
+            required
+          />
+          <span id="gate-error-msg" class="field-error hidden" role="alert"></span>
+        </div>
+        <button type="submit" class="btn btn-primary btn-lg btn-full">
+          <span>Xác nhận &amp; Tiếp tục vào web</span>
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M4 10h12M11 5l5 5-5 5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
+      </form>
+      <p class="gate-footnote">Tên này sẽ được dùng để gắn nhãn kết quả đánh giá cá nhân và phân công vai trò trong nhóm.</p>
+    </div>
+  </div>
+
+  <!-- ADMIN LOGIN MODAL -->
+  <div id="admin-modal-overlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="admin-modal-title">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-head">
+        <div>
+          <span class="eyebrow">Quyền Quản Trị Viên</span>
+          <h2 id="admin-modal-title">Đăng nhập Admin</h2>
+        </div>
+        <button type="button" class="icon-btn" id="admin-modal-close" aria-label="Đóng cửa sổ">✕</button>
+      </div>
+
+      <form id="admin-login-form" class="modal-body" novalidate>
+        <p class="muted" style="margin: 0; font-size: 0.9rem;">
+          Đăng nhập bằng tài khoản Quản trị viên để xem <strong>Kết quả đánh giá chi tiết</strong>, <strong>Bảng phân công nhóm</strong> và cấu hình <strong>Google Sheet</strong>.
+        </p>
+        <div class="form-group">
+          <label for="admin-username-input">Tên đăng nhập <span class="req-star">*</span></label>
+          <input
+            type="text"
+            id="admin-username-input"
+            placeholder="Nhập tài khoản admin"
+            autocomplete="username"
+            required
+          />
+        </div>
+        <div class="form-group">
+          <label for="admin-password-input">Mật khẩu <span class="req-star">*</span></label>
+          <input
+            type="password"
+            id="admin-password-input"
+            placeholder="Nhập mật khẩu"
+            autocomplete="current-password"
+            required
+          />
+          <span id="admin-error-msg" class="field-error hidden" role="alert"></span>
+        </div>
+        <div class="modal-actions">
+          <span></span>
+          <div class="modal-actions-right">
+            <button type="button" class="btn btn-secondary" id="admin-modal-cancel">Hủy</button>
+            <button type="submit" class="btn btn-primary">Đăng nhập Admin</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- GOOGLE SHEET MODAL -->
+  <div id="sheet-modal-overlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="sheet-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <span class="eyebrow eyebrow-sim">Đồng bộ Google Sheets</span>
+          <h2 id="sheet-modal-title">Liên kết kết quả với file Google Sheet</h2>
+        </div>
+        <button type="button" class="icon-btn" id="sheet-modal-close" aria-label="Đóng cửa sổ">✕</button>
+      </div>
+
+      <form id="sheet-config-form" class="modal-body">
+        <div class="form-group">
+          <label for="sheet-url-input">1. Link file Google Sheet của bạn</label>
+          <div class="input-with-btn">
+            <input
+              type="url"
+              id="sheet-url-input"
+              placeholder="https://docs.google.com/spreadsheets/d/.../edit"
+              autocomplete="off"
+            />
+            <a id="sheet-preview-link" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary hidden">
+              Mở Sheet ↗
+            </a>
+          </div>
+          <small class="field-hint">Dùng để mở nhanh file kết quả và tải dữ liệu công khai về bảng phân công nhóm.</small>
+        </div>
+
+        <div class="form-group">
+          <label for="sheet-webhook-input">2. Link Google Apps Script Web App (tự động ghi từng kết quả)</label>
+          <input
+            type="url"
+            id="sheet-webhook-input"
+            placeholder="https://script.google.com/macros/s/.../exec"
+            autocomplete="off"
+          />
+          <small class="field-hint">Khi dán link này, mỗi người làm xong 10 câu sẽ tự động ghi thẳng 1 dòng mới vào Google Sheet.</small>
+        </div>
+
+        <div class="sheet-status-box" id="sheet-modal-status"></div>
+
+        <details class="script-guide">
+          <summary>Hướng dẫn 3 bước lấy link tự động ghi vào Google Sheet (mất ~1 phút)</summary>
+          <ol class="guide-steps">
+            <li>Mở file Google Sheet của bạn → chọn <strong>Tiện ích mở rộng (Extensions)</strong> → <strong>Apps Script</strong>.</li>
+            <li>Xóa mã cũ, dán đoạn mã bên dưới vào và bấm <strong>Lưu</strong>.</li>
+            <li>Bấm <strong>Triển khai (Deploy)</strong> → <strong>Tùy chọn triển khai mới</strong> → chọn <strong>Ứng dụng web (Web app)</strong>, đặt quyền truy cập là <strong>Bất kỳ ai (Anyone)</strong> → sao chép URL có đuôi <code>/exec</code> dán vào ô số 2 ở trên.</li>
+          </ol>
+          <div class="code-box">
+            <div class="code-box-head">
+              <span>google-apps-script.gs</span>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-apps-script">Sao chép mã</button>
+            </div>
+            <pre id="apps-script-preview"></pre>
+          </div>
+        </details>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost danger-text" id="sheet-clear-btn">Gỡ liên kết</button>
+          <div class="modal-actions-right">
+            <button type="button" class="btn btn-secondary" id="sheet-modal-cancel">Đóng</button>
+            <button type="submit" class="btn btn-primary">Lưu liên kết Google Sheet</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a href="#home" class="brand" data-nav="home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 28 28" fill="none">
+            <polygon points="14,2 26,22 2,22" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" />
+            <circle cx="14" cy="15" r="3.2" fill="currentColor" />
+          </svg>
+        </span>
+        <span class="brand-text">
+          <strong>La Bàn Năng Lực</strong>
+          <small>Báo cáo · Thuật toán · Giả lập</small>
+        </span>
+      </a>
+
+      <nav class="nav-tabs" aria-label="Điều hướng chính">
+        <button class="nav-btn active" data-tab="overview">3 Vai Trò</button>
+        <button class="nav-btn" data-tab="quiz">Mini-Game 24 Câu</button>
+        <button class="nav-btn" data-tab="selfcheck">Tự Đánh Giá</button>
+        <button class="nav-btn" data-tab="team">
+          <span id="team-nav-lock" aria-hidden="true">🔒</span>
+          Phân Công Nhóm
+          <span class="badge-count hidden" id="team-count-badge">0</span>
+        </button>
+      </nav>
+
+      <div class="topbar-actions">
+        <button class="user-pill" id="active-user-pill" title="Nhấn để đổi tên người dùng">
+          <span class="user-avatar" aria-hidden="true">👤</span>
+          <span id="active-user-name">Chưa nhập tên</span>
+          <small>Đổi</small>
+        </button>
+        <button class="admin-pill" id="admin-auth-btn" title="Đăng nhập / Đăng xuất quyền Admin">
+          <span id="admin-auth-icon" aria-hidden="true">🔒</span>
+          <span id="admin-auth-label">Admin</span>
+        </button>
+        <button class="sheet-pill hidden" id="sheet-config-btn" title="Liên kết & đồng bộ Google Sheet (Chỉ Admin)">
+          <span class="status-dot" id="sheet-status-dot"></span>
+          <span>Google Sheet</span>
+        </button>
+        <button class="icon-btn" id="theme-toggle" title="Đổi giao diện sáng / tối" aria-label="Đổi giao diện sáng tối">
+          <svg id="theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg id="theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="hidden">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <!-- TAB 1: OVERVIEW -->
+    <section id="tab-overview" class="tab-panel active">
+      <div class="hero-card">
+        <div class="hero-copy">
+          <span class="eyebrow">Định vị điểm mạnh dự án kỹ thuật &amp; nghiên cứu</span>
+          <h1>Ai nên <span class="hl-report">Viết báo cáo</span>, ai làm <span class="hl-code">Code &amp; Thuật toán</span>, ai lo <span class="hl-sim">Giả lập &amp; Kiểm thử</span>?</h1>
+          <p class="hero-desc">
+            Khám phá thiên hướng tự nhiên của bản thân và các thành viên trong nhóm thông qua <strong>ngân hàng 24 tình huống điểm mạnh cá nhân</strong> (chọn chế độ 10, 15 hoặc trọn bộ 24 câu). Hệ thống phân tích biểu đồ năng lực 3 trục và đề xuất phân công tối ưu cho cả đội.
+          </p>
+          <div class="hero-actions">
+            <button class="btn btn-primary btn-lg" id="hero-start-quiz">
+              <span>Chơi Mini-Game Đánh Giá</span>
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M4 10h12M11 5l5 5-5 5" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+            <button class="btn btn-secondary btn-lg" id="hero-open-selfcheck">
+              Tự chấm điểm 6 kỹ năng
+            </button>
+          </div>
+          <div class="hero-stats">
+            <div class="stat-pill"><strong>24</strong> tình huống cá nhân</div>
+            <div class="stat-pill"><strong>3</strong> trục năng lực cốt lõi</div>
+            <div class="stat-pill"><strong>Auto</strong> ghép đội tối ưu</div>
+          </div>
+        </div>
+
+        <div class="hero-visual">
+          <div class="triad-preview" aria-label="Minh họa tam giác 3 vai trò">
+            <svg viewBox="0 0 360 290" class="triad-svg">
+              <defs>
+                <linearGradient id="heroGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#D97706" stop-opacity="0.25" />
+                  <stop offset="50%" stop-color="#4F46E5" stop-opacity="0.25" />
+                  <stop offset="100%" stop-color="#059669" stop-opacity="0.25" />
+                </linearGradient>
+              </defs>
+              <polygon points="180,38 292,232 68,232" fill="none" stroke="var(--border-strong)" stroke-width="1.5" stroke-dasharray="5 5" />
+              <polygon points="180,77 259,213 101,213" fill="none" stroke="var(--border)" stroke-width="1.2" />
+              <polygon points="180,116 226,194 134,194" fill="none" stroke="var(--border)" stroke-width="1" />
+              <line x1="180" y1="167" x2="180" y2="38" stroke="var(--border)" stroke-width="1.2" />
+              <line x1="180" y1="167" x2="292" y2="232" stroke="var(--border)" stroke-width="1.2" />
+              <line x1="180" y1="167" x2="68" y2="232" stroke="var(--border)" stroke-width="1.2" />
+              <polygon points="180,66 266,217 104,209" fill="url(#heroGrad)" stroke="var(--accent-code)" stroke-width="2.5" stroke-linejoin="round" />
+              <circle cx="180" cy="38" r="8.5" fill="var(--accent-report)" />
+              <circle cx="292" cy="232" r="8.5" fill="var(--accent-code)" />
+              <circle cx="68" cy="232" r="8.5" fill="var(--accent-sim)" />
+              <text x="180" y="20" text-anchor="middle" class="svg-label" fill="var(--accent-report)">Viết báo cáo</text>
+              <text x="286" y="262" text-anchor="middle" class="svg-label" fill="var(--accent-code)">Code &amp; Thuật toán</text>
+              <text x="74" y="262" text-anchor="middle" class="svg-label" fill="var(--accent-sim)">Giả lập &amp; Kiểm thử</text>
+            </svg>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-header">
+        <div>
+          <h2>Chân dung 3 nhiệm vụ chính</h2>
+          <p>Mỗi công việc đòi hỏi một kiểu tư duy, nhịp làm việc và thước đo chất lượng riêng biệt.</p>
+        </div>
+      </div>
+
+      <div class="roles-grid" id="roles-overview-grid"></div>
+
+      <div class="comparison-card">
+        <div class="comparison-head">
+          <h3>So sánh nhanh 3 vai trò</h3>
+          <span class="mono-tag">MATRIX 3×4</span>
+        </div>
+        <div class="table-wrap">
+          <table class="compare-table">
+            <thead>
+              <tr>
+                <th>Tiêu chí</th>
+                <th class="col-report">Viết báo cáo</th>
+                <th class="col-code">Code &amp; Thuật toán</th>
+                <th class="col-sim">Giả lập &amp; Kiểm thử số liệu</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Câu hỏi ám ảnh nhất</strong></td>
+                <td>"Người đọc có hiểu mạch logic và thấy giá trị không?"</td>
+                <td>"Cách giải này đã tối ưu độ phức tạp và sạch chưa?"</td>
+                <td>"Số liệu này có đáng tin, có nhiễu hay edge-case nào không?"</td>
+              </tr>
+              <tr>
+                <td><strong>Sản phẩm đầu ra</strong></td>
+                <td>Báo cáo kỹ thuật, slide bảo vệ, sơ đồ tổng hợp</td>
+                <td>Mã nguồn lõi, cấu trúc dữ liệu, pipeline thuật toán</td>
+                <td>Bộ kịch bản mô phỏng, benchmark, bảng kiểm chứng thống kê</td>
+              </tr>
+              <tr>
+                <td><strong>Điểm mạnh tự nhiên</strong></td>
+                <td>Tổng hợp, cấu trúc câu chuyện, trực quan hóa ý tưởng</td>
+                <td>Trừu tượng hóa bài toán, tối ưu hiệu năng, debug logic</td>
+                <td>Tư duy thực nghiệm, soi sai số, kiểm soát biến số</td>
+              </tr>
+              <tr>
+                <td><strong>Khi thiếu vai trò này</strong></td>
+                <td>Làm tốt nhưng không ai hiểu hoặc mất điểm trình bày</td>
+                <td>Ý tưởng hay nhưng hệ thống chậm, lỗi hoặc không chạy được</td>
+                <td>Code chạy ra kết quả nhưng sai thực tế hoặc thiếu bằng chứng</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: MINI-GAME QUIZ -->
+    <section id="tab-quiz" class="tab-panel">
+      <!-- Intro Screen -->
+      <div id="quiz-start-view" class="quiz-shell">
+        <div class="quiz-intro-card">
+          <span class="eyebrow">Mini-Game Đánh Giá · Ngân Hàng 24 Tình Huống Cá Nhân</span>
+          <h2>Khám phá thiên hướng tự nhiên của bạn</h2>
+          <p class="muted">
+            Trải qua các <strong>tình huống đời thường &amp; làm việc nhóm</strong> xoay quanh phản xạ, thói quen tư duy và điểm mạnh cá nhân — <strong>không hỏi kiến thức chuyên môn</strong>. Càng làm nhiều câu, bản đồ phân vai càng chính xác!
+          </p>
+
+          <form id="quiz-start-form" class="player-form">
+            <div class="form-group">
+              <label for="player-name">Tên người tham gia (để lưu vào bảng phân công nhóm &amp; Google Sheet)</label>
+              <input
+                type="text"
+                id="player-name"
+                maxlength="40"
+                placeholder="Ví dụ: Minh Anh, Quốc Bảo..."
+                autocomplete="off"
+              />
+            </div>
+
+            <div class="form-group">
+              <label>Chọn độ dài bài đánh giá</label>
+              <div class="mode-selector" id="quiz-mode-selector" role="radiogroup" aria-label="Chọn số lượng câu hỏi">
+                <button type="button" class="mode-card" data-count="10">
+                  <span class="mode-num">10 câu</span>
+                  <strong>Đánh giá nhanh</strong>
+                  <small>~2 phút · Chọn cân bằng ngẫu nhiên</small>
+                </button>
+                <button type="button" class="mode-card" data-count="15">
+                  <span class="mode-num">15 câu</span>
+                  <strong>Tiêu chuẩn</strong>
+                  <small>~3–4 phút · Cân bằng đa góc nhìn</small>
+                </button>
+                <button type="button" class="mode-card active" data-count="24">
+                  <span class="mode-num">24 câu</span>
+                  <strong>Chuyên sâu ★</strong>
+                  <small>~5–6 phút · Trọn bộ, chính xác nhất</small>
+                </button>
+              </div>
+            </div>
+
+            <div class="quiz-rules">
+              <div class="rule-item">
+                <span class="rule-badge" id="rule-count-badge">24</span>
+                <div>
+                  <strong id="rule-count-title">24 câu tình huống</strong>
+                  <small>100% về điểm mạnh cá nhân</small>
+                </div>
+              </div>
+              <div class="rule-item">
+                <span class="rule-badge">1-4</span>
+                <div>
+                  <strong>Hỗ trợ phím tắt</strong>
+                  <small>Bấm phím 1–4 và Enter để chọn nhanh</small>
+                </div>
+              </div>
+              <div class="rule-item">
+                <span class="rule-badge">360°</span>
+                <div>
+                  <strong>Chấm điểm đa chiều</strong>
+                  <small>Hiển thị % tương thích cả 3 vai trò</small>
+                </div>
+              </div>
+            </div>
+            <button type="submit" class="btn btn-primary btn-lg btn-full" id="quiz-start-submit-btn">
+              Bắt đầu thử thách 24 câu
+            </button>
+          </form>
+        </div>
+      </div>
+
+      <!-- Playing Screen -->
+      <div id="quiz-play-view" class="quiz-shell hidden">
+        <div class="quiz-hud">
+          <div class="hud-left">
+            <span class="player-chip" id="hud-player-name">Người chơi: Bạn</span>
+            <span class="mono-tag" id="hud-question-counter">CÂU 01 / 10</span>
+          </div>
+          <div class="hud-right">
+            <span class="streak-pill" id="hud-phase-tag">Khởi động dự án</span>
+          </div>
+        </div>
+
+        <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="10">
+          <div class="progress-fill" id="quiz-progress-bar" style="width: 10%"></div>
+        </div>
+
+        <article class="question-card" id="question-card">
+          <div class="question-meta">
+            <span class="scenario-tag" id="question-category">Tình huống #1</span>
+            <span class="kbd-hint">Mẹo: nhấn phím 1–4 để chọn</span>
+          </div>
+          <h2 class="question-title" id="question-text">...</h2>
+          <p class="question-context" id="question-context">...</p>
+
+          <div class="options-list" id="options-list"></div>
+
+          <div class="question-footer">
+            <button type="button" class="btn btn-ghost" id="quiz-prev-btn">
+              ← Quay lại câu trước
+            </button>
+            <button type="button" class="btn btn-primary" id="quiz-next-btn" disabled>
+              Câu tiếp theo →
+            </button>
+          </div>
+        </article>
+      </div>
+
+      <!-- Result Screen -->
+      <div id="quiz-result-view" class="quiz-shell hidden">
+        <!-- Non-Admin Locked View -->
+        <div id="result-locked-view" class="lock-card">
+          <div class="lock-icon" aria-hidden="true">✅</div>
+          <span class="eyebrow eyebrow-sim">Đã ghi nhận bài làm</span>
+          <h2 id="result-locked-title">Cảm ơn bạn đã hoàn thành bài đánh giá!</h2>
+          <p class="muted" id="result-locked-desc">
+            Dữ liệu trả lời của bạn đã được hệ thống lưu lại an toàn. Theo quy định của nhóm, <strong>kết quả phân tích điểm mạnh và đề xuất vị trí chỉ hiển thị với tài khoản Admin</strong>.
+          </p>
+          <div class="lock-sync-note" id="result-locked-sync-note"></div>
+          <div class="empty-actions" style="margin-top: 20px;">
+            <button type="button" class="btn btn-primary" id="btn-locked-next-person">
+              + Thành viên tiếp theo làm bài
+            </button>
+            <button type="button" class="btn btn-secondary" id="btn-locked-admin-login">
+              🔒 Đăng nhập Admin để xem kết quả
+            </button>
+          </div>
+        </div>
+
+        <!-- Admin-Only Detailed Result View -->
+        <div id="result-admin-details" class="hidden">
+        <div class="result-banner" id="result-banner">
+          <div class="result-banner-left">
+            <span class="eyebrow" id="result-player-label">Kết quả của Bạn</span>
+            <div class="result-role-row">
+              <span class="result-icon" id="result-icon"></span>
+              <div>
+                <span class="result-sublabel">Vai trò phù hợp nhất</span>
+                <h2 id="result-role-title">...</h2>
+              </div>
+            </div>
+            <p class="result-archetype" id="result-archetype">...</p>
+            <p class="result-summary" id="result-summary">...</p>
+            <div class="result-tags" id="result-tags"></div>
+          </div>
+
+          <div class="result-banner-right">
+            <div class="radar-card">
+              <h3>Biểu đồ tam giác điểm mạnh</h3>
+              <div id="result-radar-container" class="radar-wrap"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="result-grid">
+          <div class="card">
+            <h3>Mức độ tương thích 3 nhiệm vụ</h3>
+            <div class="score-bars" id="result-score-bars"></div>
+            <div class="secondary-note" id="result-secondary-note"></div>
+          </div>
+
+          <div class="card">
+            <h3>Hồ sơ năng lực &amp; Gợi ý vai trò</h3>
+            <div class="profile-lists">
+              <div>
+                <h4 class="list-title">Điểm mạnh nổi bật</h4>
+                <ul class="bullet-list" id="result-strengths"></ul>
+              </div>
+              <div>
+                <h4 class="list-title">Đầu việc nên đảm nhận ngay</h4>
+                <ul class="bullet-list" id="result-tasks"></ul>
+              </div>
+              <div>
+                <h4 class="list-title">Lưu ý khi phối hợp nhóm</h4>
+                <p class="watchout-text" id="result-watchout"></p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="result-sheet-bar" id="result-sheet-bar">
+          <div class="result-sheet-info">
+            <span class="status-dot" id="result-sheet-dot"></span>
+            <div id="result-sheet-text">Đang kiểm tra trạng thái liên kết Google Sheet...</div>
+          </div>
+          <div class="result-sheet-actions">
+            <a id="result-open-sheet-link" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm hidden">
+              Mở Google Sheet ↗
+            </a>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-retry-sheet-sync">
+              Gửi lên Sheet
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-copy-sheet-row">
+              Copy dòng dán Sheet
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-open-sheet-config-from-result">
+              Cài đặt Sheet
+            </button>
+          </div>
+        </div>
+
+        <div class="result-actions-bar">
+          <button class="btn btn-primary" id="btn-test-another">
+            + Đánh giá thành viên tiếp theo
+          </button>
+          <button class="btn btn-secondary" id="btn-goto-team">
+            Xem bảng phân công nhóm
+          </button>
+          <button class="btn btn-ghost" id="btn-copy-result">
+            Sao chép tóm tắt kết quả
+          </button>
+        </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: SELF-ASSESSMENT SANDBOX -->
+    <section id="tab-selfcheck" class="tab-panel">
+      <div class="section-header">
+        <div>
+          <h2>Tự đánh giá nhanh 6 kỹ năng cốt lõi</h2>
+          <p>Kéo thanh trượt từ 1 đến 10 theo cảm nhận cá nhân để quan sát bản đồ điểm mạnh theo thời gian thực.</p>
+        </div>
+        <button class="btn btn-ghost" id="selfcheck-reset">Đặt lại mặc định</button>
+      </div>
+
+      <div class="selfcheck-layout">
+        <div class="card sliders-card" id="selfcheck-sliders"></div>
+
+        <div class="card selfcheck-result-card">
+          <h3>Bản đồ tự đánh giá</h3>
+          <div id="selfcheck-radar" class="radar-wrap"></div>
+          <div class="selfcheck-verdict" id="selfcheck-verdict"></div>
+          <div class="score-bars" id="selfcheck-bars"></div>
+          <button class="btn btn-primary btn-full" id="selfcheck-go-quiz" style="margin-top: 16px;">
+            Kiểm chứng bằng Mini-Game 24 câu →
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: TEAM MATCHER (ADMIN ONLY) -->
+    <section id="tab-team" class="tab-panel">
+      <div id="team-admin-lock" class="lock-card">
+        <div class="lock-icon" aria-hidden="true">🔒</div>
+        <span class="eyebrow">Khu vực giới hạn quyền</span>
+        <h2>Chỉ Quản trị viên (Admin) mới được xem Phân công nhóm</h2>
+        <p class="muted">
+          Để bảo mật điểm đánh giá của từng thành viên và giữ tính khách quan khi phân vai, vui lòng đăng nhập bằng tài khoản Admin để mở khóa bảng phân công nhóm và liên kết Google Sheet.
+        </p>
+        <div class="empty-actions" style="margin-top: 20px;">
+          <button type="button" class="btn btn-primary btn-lg" id="btn-team-admin-login">
+            🔒 Đăng nhập quyền Admin
+          </button>
+          <button type="button" class="btn btn-secondary btn-lg" id="btn-team-back-quiz">
+            Quay lại làm Mini-Game
+          </button>
+        </div>
+      </div>
+
+      <div id="team-admin-area" class="hidden">
+      <div class="section-header">
+        <div>
+          <h2>Bảng phân công nhóm tối ưu</h2>
+          <p>Cho từng thành viên làm mini-game 10 câu, hệ thống sẽ tự động ghép ai phù hợp nhất với từng vị trí trong 3 nhiệm vụ.</p>
+        </div>
+        <div class="header-btn-group">
+          <a id="team-open-sheet-link" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary hidden">
+            Mở Google Sheet ↗
+          </a>
+          <button class="btn btn-secondary" id="team-sync-from-sheet">Đồng bộ từ Sheet</button>
+          <button class="btn btn-secondary" id="team-export-csv">Xuất CSV</button>
+          <button class="btn btn-secondary" id="team-load-demo">Nạp nhóm mẫu (3 người)</button>
+          <button class="btn btn-primary" id="team-add-member">+ Thêm thành viên mới</button>
+          <button class="btn btn-ghost danger-text" id="team-clear-all">Xóa hết</button>
+        </div>
+      </div>
+
+      <div id="team-empty-state" class="empty-card">
+        <div class="empty-icon">🧭</div>
+        <h3>Chưa có thành viên nào hoàn thành bài test</h3>
+        <p>Hãy bắt đầu làm Mini-game 10 câu cho bản thân và các thành viên khác, hoặc nhấn <strong>"Nạp nhóm mẫu (3 người)"</strong> để xem thử cách thuật toán phân công hoạt động.</p>
+        <div class="empty-actions">
+          <button class="btn btn-primary" id="empty-start-quiz">Làm bài test ngay</button>
+          <button class="btn btn-secondary" id="empty-load-demo">Xem thử nhóm mẫu</button>
+        </div>
+      </div>
+
+      <div id="team-content" class="hidden">
+        <div class="assignment-section">
+          <div class="assignment-head">
+            <h3>Đề xuất phân công 3 vị trí chính</h3>
+            <span class="mono-tag" id="team-fit-score">ĐỘ KHỚP ĐỘI HÌNH: --%</span>
+          </div>
+          <div class="assignment-grid" id="team-assignment-grid"></div>
+        </div>
+
+        <div class="card" style="margin-top: 24px;">
+          <div class="comparison-head">
+            <h3>Bảng điểm chi tiết các thành viên</h3>
+            <span class="muted" id="team-member-summary"></span>
+          </div>
+          <div class="table-wrap">
+            <table class="compare-table team-table">
+              <thead>
+                <tr>
+                  <th>Thành viên</th>
+                  <th class="col-report">Viết báo cáo</th>
+                  <th class="col-code">Code &amp; Thuật toán</th>
+                  <th class="col-sim">Giả lập &amp; Kiểm thử</th>
+                  <th>Vai trò nổi trội</th>
+                  <th>Google Sheet</th>
+                  <th>Thao tác</th>
+                </tr>
+              </thead>
+              <tbody id="team-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span>La Bàn Năng Lực · Đánh giá 3 nhiệm vụ: Viết báo cáo · Code &amp; Thuật toán · Giả lập &amp; Kiểm thử số liệu</span>
+      <span class="muted">Dữ liệu nhóm lưu cục bộ trên trình duyệt của bạn</span>
+    </div>
+  </footer>
+
+  <script src="config.js"></script>
+  <script src="questions.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
