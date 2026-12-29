@@ -9,7 +9,6 @@ Website đánh giá điểm mạnh cá nhân giữa 3 nhiệm vụ chính trong 
 - **Bắt buộc nhập tên định danh** trước khi truy cập vào website.
 - **Ngân hàng 24 câu hỏi điểm mạnh cá nhân** (không hỏi kiến thức chuyên môn), cân bằng trọng số tuyệt đối giữa 3 vai trò, hỗ trợ 3 chế độ: **10 câu (Nhanh)** · **15 câu (Tiêu chuẩn)** · **24 câu (Chuyên sâu)**.
 - **Tự đánh giá 6 kỹ năng cốt lõi** với biểu đồ tam giác SVG cập nhật theo thời gian thực.
-- **Phân quyền Admin** (`admin` / `admin123`): khóa **Kết quả đánh giá chi tiết**, **Bảng phân công nhóm tối ưu** và cấu hình **Google Sheet** chỉ dành cho Quản trị viên.
 - **Liên kết & đồng bộ Google Sheet** tự động qua [google-apps-script.gs](./google-apps-script.gs) (kèm xuất CSV và sao chép dòng TSV).
 
 ## Chạy cục bộ hoặc đưa lên GitHub Pages
