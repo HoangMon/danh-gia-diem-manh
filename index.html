@@ -27,7 +27,7 @@
       <span class="eyebrow">Yêu cầu định danh</span>
       <h1 id="gate-title">Chào mừng đến với La Bàn Năng Lực</h1>
       <p class="gate-desc">
-        Vui lòng nhập tên của bạn để tiếp tục truy cập website, làm bài đánh giá 10 câu và tự động lưu kết quả vào bảng nhóm / Google Sheet.
+        Vui lòng nhập tên của bạn để tiếp tục truy cập website, làm bài đánh giá điểm mạnh và tự động lưu kết quả lên hệ thống.
       </p>
       <form id="name-gate-form" class="gate-form" novalidate>
         <div class="form-group">
@@ -66,7 +66,7 @@
 
       <form id="admin-login-form" class="modal-body" novalidate>
         <p class="muted" style="margin: 0; font-size: 0.9rem;">
-          Đăng nhập bằng tài khoản Quản trị viên để xem <strong>Kết quả đánh giá chi tiết</strong>, <strong>Bảng phân công nhóm</strong> và cấu hình <strong>Google Sheet</strong>.
+          Đăng nhập bằng tài khoản Quản trị viên để xem <strong>Kết quả đánh giá chi tiết</strong>, <strong>Lịch sử làm bài</strong>, <strong>Bảng phân công nhóm</strong> và cấu hình <strong>Firebase Cloud</strong>.
         </p>
         <div class="form-group">
           <label for="admin-username-input">Tên đăng nhập <span class="req-star">*</span></label>
@@ -100,68 +100,62 @@
     </div>
   </div>
 
-  <!-- GOOGLE SHEET MODAL -->
-  <div id="sheet-modal-overlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="sheet-modal-title">
+  <!-- FIREBASE CLOUD MODAL -->
+  <div id="firebase-modal-overlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="firebase-modal-title">
     <div class="modal-card">
       <div class="modal-head">
         <div>
-          <span class="eyebrow eyebrow-sim">Đồng bộ Google Sheets</span>
-          <h2 id="sheet-modal-title">Liên kết kết quả với file Google Sheet</h2>
+          <span class="eyebrow eyebrow-sim">Firebase Firestore · Realtime</span>
+          <h2 id="firebase-modal-title">Cấu hình cơ sở dữ liệu Firebase Cloud</h2>
         </div>
-        <button type="button" class="icon-btn" id="sheet-modal-close" aria-label="Đóng cửa sổ">✕</button>
+        <button type="button" class="icon-btn" id="firebase-modal-close" aria-label="Đóng cửa sổ">✕</button>
       </div>
 
-      <form id="sheet-config-form" class="modal-body">
-        <div class="form-group">
-          <label for="sheet-url-input">1. Link file Google Sheet của bạn</label>
-          <div class="input-with-btn">
-            <input
-              type="url"
-              id="sheet-url-input"
-              placeholder="https://docs.google.com/spreadsheets/d/.../edit"
-              autocomplete="off"
-            />
-            <a id="sheet-preview-link" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary hidden">
-              Mở Sheet ↗
-            </a>
-          </div>
-          <small class="field-hint">Dùng để mở nhanh file kết quả và tải dữ liệu công khai về bảng phân công nhóm.</small>
-        </div>
+      <form id="firebase-config-form" class="modal-body">
+        <div class="sheet-status-box" id="firebase-modal-status"></div>
 
         <div class="form-group">
-          <label for="sheet-webhook-input">2. Link Google Apps Script Web App (tự động ghi từng kết quả)</label>
-          <input
-            type="url"
-            id="sheet-webhook-input"
-            placeholder="https://script.google.com/macros/s/.../exec"
-            autocomplete="off"
-          />
-          <small class="field-hint">Khi dán link này, mỗi người làm xong 10 câu sẽ tự động ghi thẳng 1 dòng mới vào Google Sheet.</small>
+          <label for="firebase-config-input">Dán đoạn <code>firebaseConfig</code> từ Firebase Console (để thử kết nối nhanh trên máy này)</label>
+          <textarea
+            id="firebase-config-input"
+            class="code-textarea"
+            rows="7"
+            placeholder='{
+  "apiKey": "AIza...",
+  "authDomain": "your-app.firebaseapp.com",
+  "projectId": "your-app",
+  "storageBucket": "your-app.appspot.com",
+  "messagingSenderId": "123456789",
+  "appId": "1:123456789:web:abcdef"
+}'
+          ></textarea>
+          <small class="field-hint">
+            Hỗ trợ dán trực tiếp cả khối JS <code>const firebaseConfig = { ... };</code> hoặc JSON. Để <strong>tất cả người dùng trên web</strong> đều tự gửi kết quả lên Firebase, hãy bấm <strong>"Copy cho config.js"</strong>, dán vào file <code>config.js</code> rồi commit &amp; push lại.
+          </small>
         </div>
 
-        <div class="sheet-status-box" id="sheet-modal-status"></div>
-
-        <details class="script-guide">
-          <summary>Hướng dẫn 3 bước lấy link tự động ghi vào Google Sheet (mất ~1 phút)</summary>
+        <details class="script-guide" open>
+          <summary>Hướng dẫn 4 bước tạo Firebase Firestore miễn phí (mất ~2 phút)</summary>
           <ol class="guide-steps">
-            <li>Mở file Google Sheet của bạn → chọn <strong>Tiện ích mở rộng (Extensions)</strong> → <strong>Apps Script</strong>.</li>
-            <li>Xóa mã cũ, dán đoạn mã bên dưới vào và bấm <strong>Lưu</strong>.</li>
-            <li>Bấm <strong>Triển khai (Deploy)</strong> → <strong>Tùy chọn triển khai mới</strong> → chọn <strong>Ứng dụng web (Web app)</strong>, đặt quyền truy cập là <strong>Bất kỳ ai (Anyone)</strong> → sao chép URL có đuôi <code>/exec</code> dán vào ô số 2 ở trên.</li>
+            <li>Vào <a href="https://console.firebase.google.com/" target="_blank" rel="noopener noreferrer">Firebase Console</a> → bấm <strong>Create a project</strong> (tạo dự án mới miễn phí, không cần thẻ).</li>
+            <li>Ở menu trái, vào <strong>Build → Firestore Database → Create database</strong> → chọn khu vực (ví dụ <code>asia-southeast1</code>) → chọn <strong>Start in test mode</strong> (hoặc dán Rules bên dưới vào tab <strong>Rules</strong> rồi bấm <strong>Publish</strong>).</li>
+            <li>Vào <strong>Project Settings (⚙️) → General → Your apps</strong> → bấm biểu tượng Web (<code>&lt;/&gt;</code>) → đặt tên app → copy đối tượng <code>firebaseConfig</code>.</li>
+            <li>Dán các giá trị đó vào file <code>config.js</code> trong thư mục dự án, sau đó <strong>push lên GitHub / deploy lại web</strong>. Từ lúc đó mọi người làm bài sẽ tự hiện realtime trong tab Admin!</li>
           </ol>
           <div class="code-box">
             <div class="code-box-head">
-              <span>google-apps-script.gs</span>
-              <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-apps-script">Sao chép mã</button>
+              <span>Firestore Security Rules (tab Rules trong Firestore)</span>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-firestore-rules">Sao chép Rules</button>
             </div>
-            <pre id="apps-script-preview"></pre>
+            <pre id="firestore-rules-preview"></pre>
           </div>
         </details>
 
         <div class="modal-actions">
-          <button type="button" class="btn btn-ghost danger-text" id="sheet-clear-btn">Gỡ liên kết</button>
+          <button type="button" class="btn btn-ghost danger-text" id="firebase-clear-btn">Xóa cấu hình thử nghiệm</button>
           <div class="modal-actions-right">
-            <button type="button" class="btn btn-secondary" id="sheet-modal-cancel">Đóng</button>
-            <button type="submit" class="btn btn-primary">Lưu liên kết Google Sheet</button>
+            <button type="button" class="btn btn-secondary" id="btn-copy-config-js">Copy cho config.js</button>
+            <button type="submit" class="btn btn-primary">Lưu &amp; Kết nối thử</button>
           </div>
         </div>
       </form>
@@ -204,9 +198,9 @@
           <span id="admin-auth-icon" aria-hidden="true">🔒</span>
           <span id="admin-auth-label">Admin</span>
         </button>
-        <button class="sheet-pill hidden" id="sheet-config-btn" title="Liên kết & đồng bộ Google Sheet (Chỉ Admin)">
-          <span class="status-dot" id="sheet-status-dot"></span>
-          <span>Google Sheet</span>
+        <button class="sheet-pill hidden" id="firebase-config-btn" title="Cấu hình & trạng thái Firebase Firestore (Chỉ Admin)">
+          <span class="status-dot" id="cloud-status-dot"></span>
+          <span>Firebase Cloud</span>
         </button>
         <button class="icon-btn" id="theme-toggle" title="Đổi giao diện sáng / tối" aria-label="Đổi giao diện sáng tối">
           <svg id="theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -345,7 +339,7 @@
 
           <form id="quiz-start-form" class="player-form">
             <div class="form-group">
-              <label for="player-name">Tên người tham gia (để lưu vào bảng phân công nhóm &amp; Google Sheet)</label>
+              <label for="player-name">Tên người tham gia (để lưu vào lịch sử &amp; bảng phân công nhóm)</label>
               <input
                 type="text"
                 id="player-name"
@@ -515,23 +509,17 @@
           </div>
         </div>
 
-        <div class="result-sheet-bar" id="result-sheet-bar">
+        <div class="result-sheet-bar" id="result-cloud-bar">
           <div class="result-sheet-info">
-            <span class="status-dot" id="result-sheet-dot"></span>
-            <div id="result-sheet-text">Đang kiểm tra trạng thái liên kết Google Sheet...</div>
+            <span class="status-dot" id="result-cloud-dot"></span>
+            <div id="result-cloud-text">Đang kiểm tra trạng thái lưu Firebase Cloud...</div>
           </div>
           <div class="result-sheet-actions">
-            <a id="result-open-sheet-link" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm hidden">
-              Mở Google Sheet ↗
-            </a>
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-retry-sheet-sync">
-              Gửi lên Sheet
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-retry-cloud-sync">
+              Gửi lên Firebase
             </button>
-            <button type="button" class="btn btn-ghost btn-sm" id="btn-copy-sheet-row">
-              Copy dòng dán Sheet
-            </button>
-            <button type="button" class="btn btn-ghost btn-sm" id="btn-open-sheet-config-from-result">
-              Cài đặt Sheet
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-open-cloud-config-from-result">
+              Cấu hình Firebase
             </button>
           </div>
         </div>
@@ -581,9 +569,9 @@
       <div id="team-admin-lock" class="lock-card">
         <div class="lock-icon" aria-hidden="true">🔒</div>
         <span class="eyebrow">Khu vực giới hạn quyền</span>
-        <h2>Chỉ Quản trị viên (Admin) mới được xem Phân công nhóm</h2>
+        <h2>Chỉ Quản trị viên (Admin) mới được xem Lịch sử &amp; Phân công nhóm</h2>
         <p class="muted">
-          Để bảo mật điểm đánh giá của từng thành viên và giữ tính khách quan khi phân vai, vui lòng đăng nhập bằng tài khoản Admin để mở khóa bảng phân công nhóm và liên kết Google Sheet.
+          Để bảo mật điểm đánh giá của từng thành viên và giữ tính khách quan khi phân vai, vui lòng đăng nhập bằng tài khoản Admin để xem toàn bộ lịch sử làm bài và bảng phân công nhóm.
         </p>
         <div class="empty-actions" style="margin-top: 20px;">
           <button type="button" class="btn btn-primary btn-lg" id="btn-team-admin-login">
@@ -598,14 +586,15 @@
       <div id="team-admin-area" class="hidden">
       <div class="section-header">
         <div>
-          <h2>Bảng phân công nhóm tối ưu</h2>
-          <p>Cho từng thành viên làm mini-game 10 câu, hệ thống sẽ tự động ghép ai phù hợp nhất với từng vị trí trong 3 nhiệm vụ.</p>
+          <h2>Lịch sử làm bài &amp; Phân công nhóm tối ưu</h2>
+          <p>Dữ liệu từ mọi người tham gia trên các thiết bị khác nhau sẽ tự động đồng bộ realtime về đây qua Firebase Firestore.</p>
         </div>
         <div class="header-btn-group">
-          <a id="team-open-sheet-link" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary hidden">
-            Mở Google Sheet ↗
-          </a>
-          <button class="btn btn-secondary" id="team-sync-from-sheet">Đồng bộ từ Sheet</button>
+          <span class="cloud-live-badge" id="team-cloud-badge">
+            <span class="status-dot" id="team-cloud-dot"></span>
+            <span id="team-cloud-label">Chưa kết nối Firebase</span>
+          </span>
+          <button class="btn btn-secondary" id="team-sync-from-cloud">Làm mới Cloud</button>
           <button class="btn btn-secondary" id="team-export-csv">Xuất CSV</button>
           <button class="btn btn-secondary" id="team-load-demo">Nạp nhóm mẫu (3 người)</button>
           <button class="btn btn-primary" id="team-add-member">+ Thêm thành viên mới</button>
@@ -613,10 +602,22 @@
         </div>
       </div>
 
+      <div id="team-cloud-warning" class="cloud-warning-banner hidden">
+        <div class="cloud-warning-copy">
+          <strong>⚠️ Chưa cấu hình Firebase chung trong <code>config.js</code></strong>
+          <p id="team-cloud-warning-text">
+            Hiện tại bạn chỉ xem được bài làm trên chính trình duyệt này. Để thấy lịch sử làm bài của người khác khi deploy lên web, hãy điền <code>FIREBASE_CONFIG</code> vào file <code>config.js</code> và deploy lại.
+          </p>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-open-cloud-from-warning">
+          Xem hướng dẫn cấu hình
+        </button>
+      </div>
+
       <div id="team-empty-state" class="empty-card">
         <div class="empty-icon">🧭</div>
-        <h3>Chưa có thành viên nào hoàn thành bài test</h3>
-        <p>Hãy bắt đầu làm Mini-game 10 câu cho bản thân và các thành viên khác, hoặc nhấn <strong>"Nạp nhóm mẫu (3 người)"</strong> để xem thử cách thuật toán phân công hoạt động.</p>
+        <h3>Chưa có lượt đánh giá nào được ghi nhận</h3>
+        <p>Chia sẻ link web cho các thành viên làm bài (hoặc làm thử ngay trên máy này), kết quả sẽ tự động xuất hiện tại đây.</p>
         <div class="empty-actions">
           <button class="btn btn-primary" id="empty-start-quiz">Làm bài test ngay</button>
           <button class="btn btn-secondary" id="empty-load-demo">Xem thử nhóm mẫu</button>
@@ -626,27 +627,40 @@
       <div id="team-content" class="hidden">
         <div class="assignment-section">
           <div class="assignment-head">
-            <h3>Đề xuất phân công 3 vị trí chính</h3>
+            <h3>Đề xuất phân công 3 vị trí chính <small class="muted" style="font-weight:500;">(dựa trên lần làm gần nhất của từng thành viên)</small></h3>
             <span class="mono-tag" id="team-fit-score">ĐỘ KHỚP ĐỘI HÌNH: --%</span>
           </div>
           <div class="assignment-grid" id="team-assignment-grid"></div>
         </div>
 
         <div class="card" style="margin-top: 24px;">
-          <div class="comparison-head">
-            <h3>Bảng điểm chi tiết các thành viên</h3>
-            <span class="muted" id="team-member-summary"></span>
+          <div class="comparison-head history-toolbar">
+            <div>
+              <h3>Lịch sử làm bài đánh giá</h3>
+              <span class="muted" id="team-member-summary"></span>
+            </div>
+            <div class="history-filter-wrap">
+              <input
+                type="search"
+                id="history-search-input"
+                class="history-search-input"
+                placeholder="Tìm theo tên thành viên..."
+                autocomplete="off"
+              />
+            </div>
           </div>
           <div class="table-wrap">
             <table class="compare-table team-table">
               <thead>
                 <tr>
+                  <th>Thời gian</th>
                   <th>Thành viên</th>
+                  <th>Số câu</th>
                   <th class="col-report">Viết báo cáo</th>
                   <th class="col-code">Code &amp; Thuật toán</th>
                   <th class="col-sim">Giả lập &amp; Kiểm thử</th>
                   <th>Vai trò nổi trội</th>
-                  <th>Google Sheet</th>
+                  <th>Nguồn</th>
                   <th>Thao tác</th>
                 </tr>
               </thead>
@@ -664,11 +678,14 @@
   <footer class="footer">
     <div class="container footer-inner">
       <span>La Bàn Năng Lực · Đánh giá 3 nhiệm vụ: Viết báo cáo · Code &amp; Thuật toán · Giả lập &amp; Kiểm thử số liệu</span>
-      <span class="muted">Dữ liệu nhóm lưu cục bộ trên trình duyệt của bạn</span>
+      <span class="muted" id="footer-storage-note">Đồng bộ lịch sử đánh giá realtime qua Firebase Firestore</span>
     </div>
   </footer>
 
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
   <script src="config.js"></script>
+  <script src="firebase-db.js"></script>
   <script src="questions.js"></script>
   <script src="app.js"></script>
 </body>

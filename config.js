@@ -1,8 +1,12 @@
-// Cấu hình liên kết Google Sheet mặc định (bạn có thể điền sẵn link ở đây trước khi chia sẻ cho nhóm,
-// hoặc nhập trực tiếp trong nút "Google Sheet" trên giao diện website).
-const DEFAULT_SHEET_CONFIG = {
-  // Ví dụ: "https://docs.google.com/spreadsheets/d/1ABC.../edit"
-  sheetUrl: "",
-  // Link Web App sau khi triển khai file google-apps-script.gs (ví dụ: "https://script.google.com/macros/s/.../exec")
-  webhookUrl: ""
+// Cấu hình Firebase Firestore dùng chung cho toàn bộ người dùng khi deploy lên web.
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyCvMtlHFMKv6sito80vlDKI7I49MKfWcKU",
+  authDomain: "la-ban-nang-luc-hoangmon.firebaseapp.com",
+  projectId: "la-ban-nang-luc-hoangmon",
+  storageBucket: "la-ban-nang-luc-hoangmon.firebasestorage.app",
+  messagingSenderId: "203232374084",
+  appId: "1:203232374084:web:1bc13deaa43f37f860bb11"
 };
+
+// Tên collection lưu toàn bộ lịch sử làm bài đánh giá trong Firestore
+const FIREBASE_COLLECTION = "assessments";

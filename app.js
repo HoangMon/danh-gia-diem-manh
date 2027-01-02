@@ -4,68 +4,29 @@
   const STORAGE_KEY = "laban_nangluc_team_v1";
   const THEME_KEY = "laban_nangluc_theme";
   const USER_STORAGE_KEY = "laban_nangluc_current_user_v1";
-  const SHEET_CONFIG_KEY = "laban_nangluc_sheet_config_v1";
   const ADMIN_SESSION_KEY = "laban_nangluc_admin_auth_v1";
   const ADMIN_CREDENTIALS = { username: "admin", password: "admin123" };
   const ROLE_IDS = ["report", "code", "sim"];
 
-  const APPS_SCRIPT_SNIPPET = `const SHEET_NAME = "KetQuaDanhGia";
-const HEADERS = [
-  "Thời gian", "Họ và tên",
-  "Viết báo cáo (%)", "Code & Thuật toán (%)", "Giả lập & Kiểm thử (%)",
-  "Điểm Báo cáo", "Điểm Code", "Điểm Giả lập",
-  "Vai trò phù hợp nhất", "Hình mẫu"
-];
-
-function getOrCreateSheet_() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  let sheet = ss.getSheetByName(SHEET_NAME);
-  if (!sheet) {
-    sheet = ss.getSheets()[0];
-    if (sheet.getLastRow() === 0) sheet.setName(SHEET_NAME);
-    else sheet = ss.insertSheet(SHEET_NAME);
+  const FIRESTORE_RULES_SNIPPET = `rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /assessments/{docId} {
+      allow read, create, delete: if true;
+    }
   }
-  if (sheet.getLastRow() === 0) {
-    sheet.appendRow(HEADERS);
-    sheet.getRange(1, 1, 1, HEADERS.length).setFontWeight("bold");
-    sheet.setFrozenRows(1);
-  }
-  return sheet;
-}
-
-function doPost(e) {
-  const data = JSON.parse((e && e.postData && e.postData.contents) || "{}");
-  const sheet = getOrCreateSheet_();
-  const now = data.timeText || Utilities.formatDate(new Date(), "Asia/Ho_Chi_Minh", "dd/MM/yyyy HH:mm:ss");
-  sheet.appendRow([
-    now, data.name || "Ẩn danh",
-    Number(data.reportPercent || 0), Number(data.codePercent || 0), Number(data.simPercent || 0),
-    Number(data.reportScore || 0), Number(data.codeScore || 0), Number(data.simScore || 0),
-    data.primaryRoleName || "", data.archetype || ""
-  ]);
-  return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(ContentService.MimeType.JSON);
-}
-
-function doGet() {
-  const sheet = getOrCreateSheet_();
-  const values = sheet.getDataRange().getValues();
-  const rows = [];
-  for (let i = 1; i < values.length; i++) {
-    const r = values[i];
-    if (!r[1]) continue;
-    rows.push({
-      timeText: String(r[0] || ""), name: String(r[1] || ""),
-      reportPercent: Number(r[2] || 0), codePercent: Number(r[3] || 0), simPercent: Number(r[4] || 0),
-      reportScore: Number(r[5] || 0), codeScore: Number(r[6] || 0), simScore: Number(r[7] || 0),
-      primaryRoleName: String(r[8] || ""), archetype: String(r[9] || "")
-    });
-  }
-  return ContentService.createTextOutput(JSON.stringify({ ok: true, rows: rows })).setMimeType(ContentService.MimeType.JSON);
 }`;
 
   let currentUser = loadCurrentUser();
-  let sheetConfig = loadSheetConfig();
   let isAdmin = loadAdminSession();
+
+  // Trạng thái Firebase Cloud & lịch sử đánh giá
+  let localAssessments = loadLocalAssessments();
+  let cloudAssessments = [];
+  let unsubscribeCloud = null;
+  let cloudLiveState = "disconnected"; // "disconnected" | "connecting" | "live" | "error"
+  let cloudLastError = "";
+  let historySearchQuery = "";
 
   // Trạng thái Mini-game
   let selectedQuestionCount = 24;
@@ -88,7 +49,6 @@ function doGet() {
     s6: 7
   };
 
-  let teamMembers = loadTeamFromStorage();
   let lastResult = null;
 
   // ===== Helpers =====
@@ -163,77 +123,107 @@ function doGet() {
     }
   }
 
-  function loadSheetConfig() {
-    const fallback =
-      typeof DEFAULT_SHEET_CONFIG === "object" && DEFAULT_SHEET_CONFIG
-        ? {
-            sheetUrl: (DEFAULT_SHEET_CONFIG.sheetUrl || "").trim(),
-            webhookUrl: (DEFAULT_SHEET_CONFIG.webhookUrl || "").trim()
-          }
-        : { sheetUrl: "", webhookUrl: "" };
-    try {
-      const raw = localStorage.getItem(SHEET_CONFIG_KEY);
-      if (!raw) return fallback;
-      const parsed = JSON.parse(raw);
-      return {
-        sheetUrl: (parsed.sheetUrl || fallback.sheetUrl || "").trim(),
-        webhookUrl: (parsed.webhookUrl || fallback.webhookUrl || "").trim()
-      };
-    } catch {
-      return fallback;
-    }
-  }
-
-  function saveSheetConfig(next) {
-    sheetConfig = {
-      sheetUrl: (next.sheetUrl || "").trim(),
-      webhookUrl: (next.webhookUrl || "").trim()
-    };
-    try {
-      localStorage.setItem(SHEET_CONFIG_KEY, JSON.stringify(sheetConfig));
-    } catch {
-      // Bỏ qua nếu trình duyệt chặn storage
-    }
-    updateSheetStatusIndicators();
-    if (lastResult) {
-      updateResultSheetBar(lastResult, lastResult.syncedToSheet ? "synced" : "idle");
-    }
-  }
-
-  function extractSheetId(url) {
-    if (!url) return "";
-    const match = url.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
-    return match ? match[1] : "";
-  }
-
   function formatDateTime(ts) {
     const d = new Date(ts || Date.now());
     const pad = (n) => String(n).padStart(2, "0");
     return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
   }
 
-  function loadTeamFromStorage() {
+  function normalizeEntry(entry) {
+    if (!entry || typeof entry !== "object") return null;
+    const percents = {
+      report: Number(entry.percents?.report || 0),
+      code: Number(entry.percents?.code || 0),
+      sim: Number(entry.percents?.sim || 0)
+    };
+    const scores = {
+      report: Number(entry.scores?.report ?? percents.report),
+      code: Number(entry.scores?.code ?? percents.code),
+      sim: Number(entry.scores?.sim ?? percents.sim)
+    };
+    const ranked =
+      Array.isArray(entry.ranked) && entry.ranked.length === 3
+        ? entry.ranked
+        : ROLE_IDS.slice().sort((a, b) => percents[b] - percents[a]);
+    const ts = Number(entry.timestamp || Date.now());
+    return {
+      ...entry,
+      id: entry.id || `m-${ts}-${Math.random().toString(36).slice(2, 6)}`,
+      name: String(entry.name || "Ẩn danh").trim(),
+      questionCount: Number(entry.questionCount || 24),
+      scores,
+      percents,
+      primaryRole: entry.primaryRole || ranked[0],
+      secondaryRole: entry.secondaryRole || ranked[1],
+      ranked,
+      timestamp: ts,
+      timeText: entry.timeText || formatDateTime(ts),
+      syncedToCloud: Boolean(entry.syncedToCloud),
+      isDemo: Boolean(entry.isDemo)
+    };
+  }
+
+  function loadLocalAssessments() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return [];
       const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed : [];
+      return Array.isArray(parsed) ? parsed.map(normalizeEntry).filter(Boolean) : [];
     } catch {
       return [];
     }
   }
 
-  function saveTeamToStorage() {
+  function saveLocalAssessments() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(teamMembers));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(localAssessments));
     } catch {
       // Bỏ qua nếu trình duyệt chặn storage
     }
     updateTeamBadge();
   }
 
+  function getAllAssessments() {
+    const merged = [];
+    const seen = new Set();
+
+    if (cloudLiveState === "live" || cloudAssessments.length > 0) {
+      cloudAssessments.forEach((item) => {
+        const norm = normalizeEntry(item);
+        if (!norm) return;
+        merged.push(norm);
+        seen.add(norm.id);
+        if (norm.cloudId) seen.add(norm.cloudId);
+      });
+    }
+
+    localAssessments.forEach((item) => {
+      const norm = normalizeEntry(item);
+      if (!norm) return;
+      if (seen.has(norm.id) || (norm.cloudId && seen.has(norm.cloudId))) return;
+      // Khi Firebase đang live, bỏ qua bản cache cũ từng đồng bộ nhưng đã bị xóa trên Cloud
+      if (cloudLiveState === "live" && norm.syncedToCloud && !norm.isDemo) return;
+      merged.push(norm);
+      seen.add(norm.id);
+    });
+
+    return merged.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+  }
+
+  // Lấy lần làm gần nhất của từng thành viên (không phân biệt hoa/thường) để phân công nhóm không bị trùng người
+  function getLatestUniqueMembers(entries) {
+    const map = new Map();
+    entries.forEach((item) => {
+      const key = item.name.toLowerCase();
+      if (!map.has(key)) {
+        map.set(key, item);
+      }
+    });
+    return Array.from(map.values());
+  }
+
   function updateTeamBadge() {
-    $("team-count-badge").textContent = String(teamMembers.length);
+    $("team-count-badge").textContent = String(getAllAssessments().length);
   }
 
   // ===== Mandatory Name Gate =====
@@ -311,17 +301,20 @@ function doGet() {
     authIcon.textContent = isAdmin ? "🔓" : "🔒";
     authLabel.textContent = isAdmin ? "Admin · Thoát" : "Admin";
 
-    // Ẩn/hiện nút Google Sheet, khóa tab Phân công nhóm và bộ đếm thành viên
-    $("sheet-config-btn").classList.toggle("hidden", !isAdmin);
+    // Ẩn/hiện nút Firebase Cloud, khóa tab Phân công nhóm và bộ đếm lịch sử
+    $("firebase-config-btn").classList.toggle("hidden", !isAdmin);
     $("team-nav-lock").classList.toggle("hidden", isAdmin);
     $("team-count-badge").classList.toggle("hidden", !isAdmin);
 
-    // Khóa/mở khóa khu vực Phân công nhóm
+    // Khóa/mở khóa khu vực Lịch sử & Phân công nhóm
     $("team-admin-lock").classList.toggle("hidden", isAdmin);
     $("team-admin-area").classList.toggle("hidden", !isAdmin);
     if (isAdmin) {
+      startAdminCloudSync();
+      updateCloudStatusIndicators();
       renderTeamTab();
     } else {
+      stopAdminCloudSync();
       $("team-assignment-grid").innerHTML = "";
       $("team-table-body").innerHTML = "";
     }
@@ -336,7 +329,7 @@ function doGet() {
     $("admin-auth-btn").addEventListener("click", () => {
       if (isAdmin) {
         saveAdminSession(false);
-        closeSheetModal();
+        closeFirebaseModal();
         showToast("Đã đăng xuất khỏi quyền Admin.");
       } else {
         openAdminModal();
@@ -383,115 +376,148 @@ function doGet() {
     applyAdminUI();
   }
 
-  // ===== Google Sheet Integration =====
-  function updateSheetStatusIndicators() {
-    const dot = $("sheet-status-dot");
-    dot.classList.remove("connected", "partial", "error");
-    if (sheetConfig.webhookUrl) {
-      dot.classList.add("connected");
-    } else if (sheetConfig.sheetUrl) {
-      dot.classList.add("partial");
+  // ===== Firebase Firestore Cloud Integration =====
+  function getCloudStatus() {
+    if (typeof FirebaseDB === "object" && FirebaseDB) {
+      return FirebaseDB.getStatus();
     }
-
-    const teamOpenLink = $("team-open-sheet-link");
-    if (sheetConfig.sheetUrl) {
-      teamOpenLink.href = sheetConfig.sheetUrl;
-      teamOpenLink.classList.remove("hidden");
-    } else {
-      teamOpenLink.classList.add("hidden");
-    }
-
-    const previewLink = $("sheet-preview-link");
-    if (sheetConfig.sheetUrl) {
-      previewLink.href = sheetConfig.sheetUrl;
-      previewLink.classList.remove("hidden");
-    } else {
-      previewLink.classList.add("hidden");
-    }
-
-    const modalStatus = $("sheet-modal-status");
-    if (sheetConfig.webhookUrl && sheetConfig.sheetUrl) {
-      modalStatus.innerHTML =
-        `<strong style="color:var(--accent-sim)">✓ Đã kết nối đầy đủ:</strong> Tự động ghi từng kết quả mới lên Google Sheet và mở trực tiếp file Sheet.`;
-    } else if (sheetConfig.webhookUrl) {
-      modalStatus.innerHTML =
-        `<strong style="color:var(--accent-sim)">✓ Đã bật tự động ghi:</strong> Kết quả sẽ tự động gửi qua Apps Script Web App. Bạn có thể dán thêm link file Sheet ở ô 1 để mở nhanh.`;
-    } else if (sheetConfig.sheetUrl) {
-      modalStatus.innerHTML =
-        `<strong style="color:var(--accent-report)">● Đã gắn link file Google Sheet:</strong> Bạn có thể mở nhanh Sheet, copy dòng dữ liệu hoặc đồng bộ bảng công khai. Để <em>tự động ghi</em> mỗi khi làm xong 10 câu, hãy điền thêm ô số 2.`;
-    } else {
-      modalStatus.innerHTML =
-        `Chưa liên kết file Google Sheet nào. Dán link Google Sheet của bạn ở trên để lưu và theo dõi kết quả tập trung.`;
-    }
+    return { ready: false, source: "none", isFileConfigured: false, config: null, error: "Thiếu firebase-db.js" };
   }
 
-  function openSheetModal() {
-    if (!isAdmin) {
-      openAdminModal();
-      showToast("Chỉ tài khoản Admin mới được cấu hình Google Sheet.");
+  function formatConfigJsSnippet(cfg) {
+    const c = cfg || {
+      apiKey: "",
+      authDomain: "",
+      projectId: "",
+      storageBucket: "",
+      messagingSenderId: "",
+      appId: ""
+    };
+    return `const FIREBASE_CONFIG = {\n  apiKey: "${c.apiKey || ""}",\n  authDomain: "${c.authDomain || ""}",\n  projectId: "${c.projectId || ""}",\n  storageBucket: "${c.storageBucket || ""}",\n  messagingSenderId: "${c.messagingSenderId || ""}",\n  appId: "${c.appId || ""}"\n};\n\nconst FIREBASE_COLLECTION = "assessments";\n`;
+  }
+
+  function updateCloudStatusIndicators() {
+    const st = getCloudStatus();
+    const topDot = $("cloud-status-dot");
+    const teamDot = $("team-cloud-dot");
+    const teamLabel = $("team-cloud-label");
+    const modalStatus = $("firebase-modal-status");
+    const warningBanner = $("team-cloud-warning");
+    const warningText = $("team-cloud-warning-text");
+    const footerNote = $("footer-storage-note");
+
+    [topDot, teamDot].forEach((d) => {
+      if (d) d.classList.remove("connected", "partial", "error");
+    });
+
+    if (cloudLiveState === "error") {
+      if (topDot) topDot.classList.add("error");
+      if (teamDot) teamDot.classList.add("error");
+      if (teamLabel) teamLabel.textContent = "Lỗi kết nối Firebase";
+      if (modalStatus) {
+        modalStatus.innerHTML = `<strong style="color:#ef4444">✕ Lỗi Firestore:</strong> ${escapeHtml(cloudLastError || st.error || "Kiểm tra lại Rules hoặc firebaseConfig.")}`;
+      }
+      if (warningBanner) {
+        warningBanner.classList.remove("hidden");
+        warningBanner.querySelector("strong").textContent = "⚠️ Không thể đồng bộ với Firebase Firestore";
+        if (warningText) {
+          warningText.innerHTML = `Chi tiết lỗi: <code>${escapeHtml(cloudLastError || "Permission denied")}</code>. Hãy kiểm tra lại <strong>Firestore Security Rules</strong> trong Firebase Console.`;
+        }
+      }
       return;
     }
-    $("sheet-url-input").value = sheetConfig.sheetUrl;
-    $("sheet-webhook-input").value = sheetConfig.webhookUrl;
-    updateSheetStatusIndicators();
-    $("sheet-modal-overlay").classList.remove("hidden");
-    $("sheet-url-input").focus();
+
+    if (st.ready) {
+      const stateClass = st.isFileConfigured ? "connected" : "partial";
+      if (topDot) topDot.classList.add(stateClass);
+      if (teamDot) teamDot.classList.add(stateClass);
+
+      if (teamLabel) {
+        teamLabel.textContent =
+          cloudLiveState === "live"
+            ? `Realtime · ${st.config.projectId}`
+            : cloudLiveState === "connecting"
+              ? "Đang kết nối Firebase..."
+              : `Firebase · ${st.config.projectId}`;
+      }
+
+      if (modalStatus) {
+        if (st.isFileConfigured) {
+          modalStatus.innerHTML = `<strong style="color:var(--accent-sim)">✓ Đã kết nối Firebase Firestore (${escapeHtml(st.config.projectId)}) từ config.js:</strong> Mọi người làm bài trên bất kỳ thiết bị nào đều tự động lưu và hiện realtime cho Admin.`;
+        } else {
+          modalStatus.innerHTML = `<strong style="color:var(--accent-report)">● Đang chạy cấu hình thử nghiệm cục bộ (${escapeHtml(st.config.projectId)}):</strong> Máy bạn đã kết nối được, nhưng để <strong>người khác trên web</strong> cũng tự gửi bài lên Firebase, hãy bấm <strong>"Copy cho config.js"</strong>, dán vào file <code>config.js</code> rồi deploy lại.`;
+        }
+      }
+
+      if (warningBanner) {
+        if (!st.isFileConfigured) {
+          warningBanner.classList.remove("hidden");
+          warningBanner.querySelector("strong").innerHTML = "⚠️ Đang dùng cấu hình Firebase thử nghiệm (chưa dán vào <code>config.js</code>)";
+          if (warningText) {
+            warningText.innerHTML = "Trình duyệt Admin này đã nối tới Firebase, nhưng người khác truy cập link web sẽ chưa có cấu hình này. Hãy bấm <strong>Xem hướng dẫn cấu hình</strong> → <strong>Copy cho config.js</strong> rồi dán vào file <code>config.js</code> và deploy lại.";
+          }
+        } else {
+          warningBanner.classList.add("hidden");
+        }
+      }
+
+      if (footerNote) {
+        footerNote.textContent = `Đang đồng bộ realtime qua Firebase Firestore (${st.config.projectId})`;
+      }
+    } else {
+      if (topDot) topDot.classList.add("partial");
+      if (teamDot) teamDot.classList.add("partial");
+      if (teamLabel) teamLabel.textContent = "Chưa cấu hình Firebase";
+      if (modalStatus) {
+        modalStatus.innerHTML = st.error
+          ? `<strong style="color:#ef4444">✕ Lỗi khởi tạo:</strong> ${escapeHtml(st.error)}`
+          : `Chưa có cấu hình Firebase. Hiện tại bài làm chỉ lưu cục bộ trên trình duyệt của người làm. Hãy làm theo 4 bước bên dưới để bật đồng bộ đa thiết bị.`;
+      }
+      if (warningBanner) {
+        warningBanner.classList.remove("hidden");
+        warningBanner.querySelector("strong").innerHTML = "⚠️ Chưa cấu hình Firebase chung trong <code>config.js</code>";
+        if (warningText) {
+          warningText.innerHTML = "Hiện tại bạn chỉ xem được bài làm trên chính trình duyệt này. Để thấy lịch sử làm bài của người khác khi deploy lên web, hãy điền <code>FIREBASE_CONFIG</code> vào file <code>config.js</code> và deploy lại.";
+        }
+      }
+      if (footerNote) {
+        footerNote.textContent = "Chế độ cục bộ (chưa cấu hình Firebase trong config.js)";
+      }
+    }
   }
 
-  function closeSheetModal() {
-    $("sheet-modal-overlay").classList.add("hidden");
+  function openFirebaseModal() {
+    if (!isAdmin) {
+      openAdminModal();
+      showToast("Chỉ tài khoản Admin mới được xem và cấu hình Firebase Cloud.");
+      return;
+    }
+    const st = getCloudStatus();
+    if (st.config) {
+      $("firebase-config-input").value = JSON.stringify(st.config, null, 2);
+    } else {
+      $("firebase-config-input").value = "";
+    }
+    updateCloudStatusIndicators();
+    $("firebase-modal-overlay").classList.remove("hidden");
   }
 
-  function buildSheetPayload(result) {
-    const primary = ROLES[result.primaryRole];
-    return {
-      timeText: formatDateTime(result.timestamp),
-      name: result.name,
-      reportPercent: result.percents.report,
-      codePercent: result.percents.code,
-      simPercent: result.percents.sim,
-      reportScore: result.scores.report,
-      codeScore: result.scores.code,
-      simScore: result.scores.sim,
-      primaryRoleName: primary.name,
-      archetype: primary.archetype
-    };
+  function closeFirebaseModal() {
+    $("firebase-modal-overlay").classList.add("hidden");
   }
 
-  function buildTSVRow(result) {
-    const p = buildSheetPayload(result);
-    return [
-      p.timeText,
-      p.name,
-      p.reportPercent,
-      p.codePercent,
-      p.simPercent,
-      p.reportScore,
-      p.codeScore,
-      p.simScore,
-      p.primaryRoleName,
-      p.archetype
-    ].join("\t");
-  }
-
-  function updateResultSheetBar(result, state = "idle", detail = "") {
-    const dot = $("result-sheet-dot");
-    const text = $("result-sheet-text");
-    const openLink = $("result-open-sheet-link");
-    const retryBtn = $("btn-retry-sheet-sync");
+  function updateResultCloudBar(result, state = "idle", detail = "") {
+    const dot = $("result-cloud-dot");
+    const text = $("result-cloud-text");
+    const retryBtn = $("btn-retry-cloud-sync");
+    if (!dot || !text || !retryBtn) return;
 
     dot.classList.remove("connected", "partial", "error");
-
-    if (sheetConfig.sheetUrl) {
-      openLink.href = sheetConfig.sheetUrl;
-      openLink.classList.remove("hidden");
-    } else {
-      openLink.classList.add("hidden");
-    }
+    const st = getCloudStatus();
 
     if (state === "sending") {
       dot.classList.add("partial");
-      text.innerHTML = `Đang gửi kết quả của <strong>${escapeHtml(result.name)}</strong> lên Google Sheet...`;
+      text.innerHTML = `Đang lưu bài đánh giá của <strong>${escapeHtml(result.name)}</strong> lên Firebase Cloud...`;
       retryBtn.disabled = true;
       retryBtn.classList.remove("hidden");
       return;
@@ -499,195 +525,136 @@ function doGet() {
 
     retryBtn.disabled = false;
 
-    if (state === "synced" || result.syncedToSheet) {
+    if (state === "synced" || result.syncedToCloud) {
       dot.classList.add("connected");
-      text.innerHTML = `<strong>✓ Đã đồng bộ lên Google Sheet</strong> cho <strong>${escapeHtml(result.name)}</strong>.`;
-      retryBtn.textContent = "Gửi lại Sheet";
-      retryBtn.classList.remove("hidden");
+      text.innerHTML = `<strong>✓ Đã lưu trên Firebase Cloud</strong> cho <strong>${escapeHtml(result.name)}</strong> (${escapeHtml(result.timeText || formatDateTime(result.timestamp))}).`;
+      retryBtn.classList.add("hidden");
+    } else if (result.isDemo) {
+      dot.classList.add("partial");
+      text.innerHTML = `Đây là dữ liệu mẫu minh họa (chỉ lưu cục bộ, không ghi lên Firebase).`;
+      retryBtn.classList.add("hidden");
     } else if (state === "error") {
       dot.classList.add("error");
-      text.innerHTML = `Không thể gửi tự động lên Google Sheet (${escapeHtml(detail || "lỗi kết nối")}). Bạn có thể bấm thử lại hoặc dùng nút Copy dòng dán Sheet.`;
+      text.innerHTML = `Không thể lưu lên Firebase (${escapeHtml(detail || "lỗi kết nối / Rules")}). Kết quả vẫn được giữ an toàn trên máy này.`;
       retryBtn.textContent = "Thử gửi lại";
       retryBtn.classList.remove("hidden");
-    } else if (sheetConfig.webhookUrl) {
+    } else if (st.ready) {
       dot.classList.add("partial");
-      text.innerHTML = `Sẵn sàng gửi kết quả của <strong>${escapeHtml(result.name)}</strong> lên Google Sheet.`;
-      retryBtn.textContent = "Gửi lên Sheet";
+      text.innerHTML = `Bài đánh giá của <strong>${escapeHtml(result.name)}</strong> chưa đồng bộ lên Firebase Cloud.`;
+      retryBtn.textContent = "Gửi lên Firebase";
       retryBtn.classList.remove("hidden");
-    } else if (sheetConfig.sheetUrl) {
-      dot.classList.add("partial");
-      text.innerHTML = `Đã gắn link Google Sheet. Dùng <strong>Copy dòng dán Sheet</strong> rồi mở Sheet để dán, hoặc bấm <strong>Cài đặt Sheet</strong> để bật tự động ghi.`;
-      retryBtn.classList.add("hidden");
     } else {
-      text.innerHTML = `Chưa liên kết Google Sheet. Bấm <strong>Cài đặt Sheet</strong> để gắn link file Google Sheet của bạn.`;
+      dot.classList.add("partial");
+      text.innerHTML = `Chưa cấu hình Firebase Cloud trong <code>config.js</code> — bài làm hiện chỉ lưu cục bộ trên trình duyệt này.`;
       retryBtn.classList.add("hidden");
     }
   }
 
-  async function syncResultToGoogleSheet(result) {
-    if (!sheetConfig.webhookUrl) {
-      updateResultSheetBar(result, "idle");
+  async function syncResultToFirebase(result) {
+    if (!FirebaseDB || !FirebaseDB.isReady() || result.isDemo) {
+      updateResultCloudBar(result, "idle");
       return false;
     }
 
-    updateResultSheetBar(result, "sending");
-    const payload = buildSheetPayload(result);
+    updateResultCloudBar(result, "sending");
+    if (lastResult && lastResult.id === result.id) updateLockedSyncNote(result, "sending");
 
     try {
-      const res = await fetch(sheetConfig.webhookUrl, {
-        method: "POST",
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify(payload)
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      result.syncedToSheet = true;
-      saveTeamToStorage();
-      updateResultSheetBar(result, "synced");
-      if (lastResult && lastResult.id === result.id) updateLockedSyncNote(result);
-      showToast(isAdmin ? "Đã tự động ghi kết quả vào Google Sheet!" : "Bài đánh giá đã được ghi nhận thành công!");
+      const cloudId = await FirebaseDB.saveAssessment(result);
+      result.syncedToCloud = true;
+      result.cloudId = cloudId;
+      saveLocalAssessments();
+      updateResultCloudBar(result, "synced");
+      if (lastResult && lastResult.id === result.id) updateLockedSyncNote(result, "synced");
+      showToast(isAdmin ? "Đã lưu kết quả lên Firebase Cloud!" : "Bài đánh giá đã được gửi lên hệ thống thành công!");
       return true;
-    } catch {
-      // Fallback no-cors cho trường hợp Google Apps Script redirect bị chặn đọc response bởi CORS
-      try {
-        await fetch(sheetConfig.webhookUrl, {
-          method: "POST",
-          mode: "no-cors",
-          headers: { "Content-Type": "text/plain;charset=utf-8" },
-          body: JSON.stringify(payload)
-        });
-        result.syncedToSheet = true;
-        saveTeamToStorage();
-        updateResultSheetBar(result, "synced");
-        if (lastResult && lastResult.id === result.id) updateLockedSyncNote(result);
-        showToast(isAdmin ? "Đã gửi kết quả lên Google Sheet!" : "Bài đánh giá đã được ghi nhận thành công!");
-        return true;
-      } catch (err2) {
-        updateResultSheetBar(result, "error", err2.message || "Không kết nối được");
-        return false;
-      }
+    } catch (err) {
+      const msg = err && err.message ? err.message : "Không kết nối được Firebase";
+      updateResultCloudBar(result, "error", msg);
+      if (lastResult && lastResult.id === result.id) updateLockedSyncNote(result, "error", msg);
+      showToast(`Chưa gửi được lên Firebase: ${msg}`);
+      return false;
     }
   }
 
-  function parseCSVLine(line) {
-    const out = [];
-    let cur = "";
-    let inQuotes = false;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (ch === '"') {
-        if (inQuotes && line[i + 1] === '"') {
-          cur += '"';
-          i++;
-        } else {
-          inQuotes = !inQuotes;
+  function stopAdminCloudSync() {
+    if (typeof unsubscribeCloud === "function") {
+      unsubscribeCloud();
+      unsubscribeCloud = null;
+    }
+    cloudLiveState = "disconnected";
+  }
+
+  function startAdminCloudSync() {
+    if (!isAdmin) return;
+    if (!FirebaseDB || !FirebaseDB.isReady()) {
+      stopAdminCloudSync();
+      updateCloudStatusIndicators();
+      return;
+    }
+    if (typeof unsubscribeCloud === "function") return;
+
+    cloudLiveState = "connecting";
+    cloudLastError = "";
+    updateCloudStatusIndicators();
+
+    let isFirstSnapshot = true;
+    let prevCloudIds = new Set();
+
+    unsubscribeCloud = FirebaseDB.subscribeAssessments(
+      (items) => {
+        const incomingIds = new Set(items.map((x) => x.cloudId));
+        if (!isFirstSnapshot) {
+          const added = items.filter((x) => !prevCloudIds.has(x.cloudId));
+          if (added.length > 0) {
+            showToast(`Có bài đánh giá mới từ ${added[0].name}!`);
+          }
         }
-      } else if (ch === "," && !inQuotes) {
-        out.push(cur);
-        cur = "";
-      } else {
-        cur += ch;
+        isFirstSnapshot = false;
+        prevCloudIds = incomingIds;
+
+        cloudAssessments = items;
+        cloudLiveState = "live";
+        cloudLastError = "";
+        updateCloudStatusIndicators();
+        updateTeamBadge();
+        renderTeamTab();
+      },
+      (err) => {
+        cloudLiveState = "error";
+        cloudLastError = err && err.message ? err.message : String(err);
+        updateCloudStatusIndicators();
+        showToast(`Lỗi đồng bộ Firebase: ${cloudLastError}`);
       }
-    }
-    out.push(cur);
-    return out;
+    );
   }
 
-  function mergeSheetRowsIntoTeam(rows) {
-    let addedOrUpdated = 0;
-    rows.forEach((row) => {
-      const name = String(row.name || "").trim();
-      if (!name) return;
-      const pReport = Math.max(0, Math.min(100, Math.round(Number(row.reportPercent) || 0)));
-      const pCode = Math.max(0, Math.min(100, Math.round(Number(row.codePercent) || 0)));
-      const pSim = Math.max(0, Math.min(100, Math.round(Number(row.simPercent) || 0)));
-      const percents = { report: pReport, code: pCode, sim: pSim };
-      const scores = {
-        report: Number(row.reportScore) || pReport,
-        code: Number(row.codeScore) || pCode,
-        sim: Number(row.simScore) || pSim
-      };
-      const ranked = ROLE_IDS.slice().sort((a, b) => percents[b] - percents[a]);
-      const entry = {
-        id: `sheet-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        name,
-        scores,
-        percents,
-        primaryRole: ranked[0],
-        secondaryRole: ranked[1],
-        ranked,
-        syncedToSheet: true,
-        timestamp: Date.now()
-      };
-      const existingIdx = teamMembers.findIndex(
-        (m) => m.name.toLowerCase() === name.toLowerCase()
-      );
-      if (existingIdx >= 0) {
-        teamMembers[existingIdx] = entry;
-      } else {
-        teamMembers.push(entry);
-      }
-      addedOrUpdated++;
-    });
-    if (addedOrUpdated > 0) {
-      saveTeamToStorage();
-      renderTeamTab();
-    }
-    return addedOrUpdated;
-  }
-
-  async function pullTeamFromGoogleSheet() {
-    if (!sheetConfig.webhookUrl && !sheetConfig.sheetUrl) {
-      openSheetModal();
-      showToast("Hãy dán link Google Sheet trước khi đồng bộ.");
+  async function refreshFromCloud() {
+    if (!FirebaseDB || !FirebaseDB.isReady()) {
+      openFirebaseModal();
+      showToast("Hãy cấu hình Firebase Firestore trước khi đồng bộ.");
       return;
     }
 
-    const btn = $("team-sync-from-sheet");
+    const btn = $("team-sync-from-cloud");
     const origText = btn.textContent;
     btn.disabled = true;
     btn.textContent = "Đang tải...";
 
     try {
-      let rows = [];
-      if (sheetConfig.webhookUrl) {
-        const res = await fetch(sheetConfig.webhookUrl, { method: "GET" });
-        const json = await res.json();
-        if (json && Array.isArray(json.rows)) {
-          rows = json.rows;
-        }
-      } else {
-        const sheetId = extractSheetId(sheetConfig.sheetUrl);
-        if (!sheetId) throw new Error("Link Google Sheet không đúng định dạng.");
-        const csvUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv`;
-        const res = await fetch(csvUrl);
-        if (!res.ok) throw new Error("Không đọc được file Sheet (hãy chia sẻ chế độ Ai có liên kết đều xem được).");
-        const csv = await res.text();
-        const lines = csv.split(/\r?\n/).filter((l) => l.trim().length > 0);
-        for (let i = 1; i < lines.length; i++) {
-          const cols = parseCSVLine(lines[i]);
-          if (cols.length >= 5 && cols[1]) {
-            rows.push({
-              timeText: cols[0],
-              name: cols[1],
-              reportPercent: cols[2],
-              codePercent: cols[3],
-              simPercent: cols[4],
-              reportScore: cols[5],
-              codeScore: cols[6],
-              simScore: cols[7]
-            });
-          }
-        }
-      }
-
-      const count = mergeSheetRowsIntoTeam(rows);
-      if (count > 0) {
-        showToast(`Đã đồng bộ ${count} kết quả từ Google Sheet!`);
-      } else {
-        showToast("Google Sheet hiện chưa có dòng kết quả nào.");
-      }
+      const items = await FirebaseDB.fetchAssessments();
+      cloudAssessments = items;
+      cloudLiveState = "live";
+      cloudLastError = "";
+      updateCloudStatusIndicators();
+      updateTeamBadge();
+      renderTeamTab();
+      showToast(`Đã tải ${items.length} lượt làm bài từ Firebase Cloud!`);
     } catch (err) {
-      showToast(`Không tải được từ Sheet: ${err.message || "Kiểm tra quyền chia sẻ / URL"}`);
+      cloudLiveState = "error";
+      cloudLastError = err && err.message ? err.message : String(err);
+      updateCloudStatusIndicators();
+      showToast(`Không tải được từ Firebase: ${cloudLastError}`);
     } finally {
       btn.disabled = false;
       btn.textContent = origText;
@@ -695,13 +662,15 @@ function doGet() {
   }
 
   function exportTeamCSV() {
-    if (teamMembers.length === 0) {
-      showToast("Chưa có dữ liệu thành viên để xuất CSV.");
+    const entries = getAllAssessments();
+    if (entries.length === 0) {
+      showToast("Chưa có dữ liệu lịch sử để xuất CSV.");
       return;
     }
     const headers = [
       "Thời gian",
       "Họ và tên",
+      "Số câu",
       "Viết báo cáo (%)",
       "Code & Thuật toán (%)",
       "Giả lập & Kiểm thử (%)",
@@ -709,24 +678,28 @@ function doGet() {
       "Điểm Code",
       "Điểm Giả lập",
       "Vai trò phù hợp nhất",
-      "Hình mẫu"
+      "Hình mẫu",
+      "Nguồn lưu trữ"
     ];
     const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const lines = [headers.map(esc).join(",")];
-    teamMembers.forEach((m) => {
-      const p = buildSheetPayload(m);
+    entries.forEach((m) => {
+      const pr = ROLES[m.primaryRole] || ROLES.report;
+      const sourceText = m.isDemo ? "Mẫu" : m.syncedToCloud ? "Firebase Cloud" : "Cục bộ";
       lines.push(
         [
-          p.timeText,
-          p.name,
-          p.reportPercent,
-          p.codePercent,
-          p.simPercent,
-          p.reportScore,
-          p.codeScore,
-          p.simScore,
-          p.primaryRoleName,
-          p.archetype
+          m.timeText || formatDateTime(m.timestamp),
+          m.name,
+          m.questionCount || 24,
+          m.percents.report,
+          m.percents.code,
+          m.percents.sim,
+          m.scores.report,
+          m.scores.code,
+          m.scores.sim,
+          pr.name,
+          pr.archetype,
+          sourceText
         ]
           .map(esc)
           .join(",")
@@ -739,89 +712,97 @@ function doGet() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "ket-qua-la-ban-nang-luc.csv";
+    a.download = "lich-su-la-ban-nang-luc.csv";
     document.body.appendChild(a);
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    showToast("Đã tải file CSV (nhập trực tiếp vào Google Sheet)!");
+    showToast("Đã tải file CSV lịch sử đánh giá!");
   }
 
-  function initSheetIntegration() {
-    $("apps-script-preview").textContent = APPS_SCRIPT_SNIPPET;
-    updateSheetStatusIndicators();
+  function initFirebaseIntegration() {
+    if (typeof FirebaseDB === "object" && FirebaseDB) {
+      FirebaseDB.init();
+    }
+    $("firestore-rules-preview").textContent = FIRESTORE_RULES_SNIPPET;
+    updateCloudStatusIndicators();
 
-    $("sheet-config-btn").addEventListener("click", openSheetModal);
-    $("sheet-modal-close").addEventListener("click", closeSheetModal);
-    $("sheet-modal-cancel").addEventListener("click", closeSheetModal);
-    $("sheet-modal-overlay").addEventListener("click", (e) => {
-      if (e.target === $("sheet-modal-overlay")) closeSheetModal();
+    $("firebase-config-btn").addEventListener("click", openFirebaseModal);
+    $("firebase-modal-close").addEventListener("click", closeFirebaseModal);
+    $("firebase-modal-overlay").addEventListener("click", (e) => {
+      if (e.target === $("firebase-modal-overlay")) closeFirebaseModal();
     });
 
-    $("sheet-url-input").addEventListener("input", () => {
-      const val = $("sheet-url-input").value.trim();
-      const preview = $("sheet-preview-link");
-      if (/^https:\/\/docs\.google\.com\/spreadsheets\//i.test(val)) {
-        preview.href = val;
-        preview.classList.remove("hidden");
-      } else {
-        preview.classList.add("hidden");
-      }
-    });
+    $("btn-open-cloud-from-warning").addEventListener("click", openFirebaseModal);
+    $("btn-open-cloud-config-from-result").addEventListener("click", openFirebaseModal);
 
-    $("sheet-config-form").addEventListener("submit", (e) => {
+    $("firebase-config-form").addEventListener("submit", (e) => {
       e.preventDefault();
-      const sheetUrl = $("sheet-url-input").value.trim();
-      const webhookUrl = $("sheet-webhook-input").value.trim();
-
-      if (sheetUrl && !/^https:\/\/docs\.google\.com\/spreadsheets\//i.test(sheetUrl)) {
-        showToast("Link Google Sheet cần bắt đầu bằng https://docs.google.com/spreadsheets/...");
-        $("sheet-url-input").focus();
-        return;
+      try {
+        const parsed = FirebaseDB.parseFirebaseConfigInput($("firebase-config-input").value);
+        stopAdminCloudSync();
+        FirebaseDB.saveLocalOverride(parsed);
+        updateCloudStatusIndicators();
+        if (isAdmin) startAdminCloudSync();
+        closeFirebaseModal();
+        showToast(`Đã kết nối thử Firebase (${parsed.projectId})! Nhớ copy vào config.js để dùng chung cho mọi người.`);
+      } catch (err) {
+        showToast(err.message || "Cấu hình Firebase không hợp lệ.");
       }
-      if (webhookUrl && !/^https:\/\/script\.google\.com\//i.test(webhookUrl)) {
-        showToast("Link Apps Script cần bắt đầu bằng https://script.google.com/...");
-        $("sheet-webhook-input").focus();
-        return;
-      }
-
-      saveSheetConfig({ sheetUrl, webhookUrl });
-      closeSheetModal();
-      showToast("Đã lưu liên kết Google Sheet!");
     });
 
-    $("sheet-clear-btn").addEventListener("click", () => {
-      $("sheet-url-input").value = "";
-      $("sheet-webhook-input").value = "";
-      saveSheetConfig({ sheetUrl: "", webhookUrl: "" });
-      showToast("Đã gỡ liên kết Google Sheet.");
+    $("firebase-clear-btn").addEventListener("click", () => {
+      stopAdminCloudSync();
+      cloudAssessments = [];
+      FirebaseDB.clearLocalOverride();
+      $("firebase-config-input").value = "";
+      updateCloudStatusIndicators();
+      if (isAdmin) {
+        startAdminCloudSync();
+        renderTeamTab();
+      }
+      showToast("Đã xóa cấu hình Firebase thử nghiệm trên trình duyệt này.");
     });
 
-    $("btn-copy-apps-script").addEventListener("click", () => {
+    $("btn-copy-firestore-rules").addEventListener("click", () => {
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(APPS_SCRIPT_SNIPPET).then(
-          () => showToast("Đã sao chép mã Google Apps Script!"),
+        navigator.clipboard.writeText(FIRESTORE_RULES_SNIPPET).then(
+          () => showToast("Đã sao chép Firestore Rules!"),
           () => showToast("Không thể sao chép tự động, hãy bôi đen và copy thủ công.")
         );
       }
     });
 
-    $("btn-open-sheet-config-from-result").addEventListener("click", openSheetModal);
-    $("btn-retry-sheet-sync").addEventListener("click", () => {
-      if (lastResult) syncResultToGoogleSheet(lastResult);
-    });
-    $("btn-copy-sheet-row").addEventListener("click", () => {
-      if (!lastResult) return;
-      const tsv = buildTSVRow(lastResult);
+    $("btn-copy-config-js").addEventListener("click", () => {
+      let cfg = getCloudStatus().config;
+      const raw = $("firebase-config-input").value.trim();
+      if (raw) {
+        try {
+          cfg = FirebaseDB.parseFirebaseConfigInput(raw);
+        } catch (err) {
+          showToast(err.message || "Đoạn firebaseConfig chưa đúng định dạng.");
+          return;
+        }
+      }
+      if (!cfg) {
+        showToast("Hãy dán firebaseConfig vào ô phía trên trước khi copy.");
+        $("firebase-config-input").focus();
+        return;
+      }
+      const snippet = formatConfigJsSnippet(cfg);
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(tsv).then(
-          () => showToast("Đã copy dòng dữ liệu! Mở Google Sheet và nhấn Ctrl+V để dán."),
+        navigator.clipboard.writeText(snippet).then(
+          () => showToast("Đã copy nội dung cho config.js! Dán vào config.js rồi push deploy lại."),
           () => showToast("Không thể truy cập clipboard tự động.")
         );
       }
     });
 
-    $("team-sync-from-sheet").addEventListener("click", pullTeamFromGoogleSheet);
+    $("btn-retry-cloud-sync").addEventListener("click", () => {
+      if (lastResult) syncResultToFirebase(lastResult);
+    });
+
+    $("team-sync-from-cloud").addEventListener("click", refreshFromCloud);
     $("team-export-csv").addEventListener("click", exportTeamCSV);
   }
 
@@ -1229,8 +1210,9 @@ function doGet() {
     const percents = computeBalancedPercents(scores);
     const ranked = ROLE_IDS.slice().sort((a, b) => scores[b] - scores[a]);
 
+    const now = Date.now();
     return {
-      id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id: `m-${now}-${Math.random().toString(36).slice(2, 6)}`,
       name: quizState.playerName,
       questionCount: quizState.activeQuestions.length,
       scores,
@@ -1238,8 +1220,10 @@ function doGet() {
       primaryRole: ranked[0],
       secondaryRole: ranked[1],
       ranked,
-      syncedToSheet: false,
-      timestamp: Date.now()
+      syncedToCloud: false,
+      cloudId: "",
+      timestamp: now,
+      timeText: formatDateTime(now)
     };
   }
 
@@ -1247,40 +1231,37 @@ function doGet() {
     const result = computeQuizResult();
     lastResult = result;
 
-    // Lưu vào danh sách nhóm (nếu trùng tên không phân biệt hoa thường thì cập nhật kết quả mới nhất)
-    const existingIdx = teamMembers.findIndex(
-      (m) => m.name.toLowerCase() === result.name.toLowerCase()
-    );
-    if (existingIdx >= 0) {
-      teamMembers[existingIdx] = result;
-    } else {
-      teamMembers.push(result);
-    }
-    saveTeamToStorage();
+    // Giữ đầy đủ lịch sử từng lượt làm (không ghi đè lượt trước)
+    localAssessments.unshift(result);
+    saveLocalAssessments();
 
     renderQuizResult(result);
-    if (sheetConfig.webhookUrl) {
-      syncResultToGoogleSheet(result);
+    if (typeof FirebaseDB === "object" && FirebaseDB && FirebaseDB.isReady()) {
+      syncResultToFirebase(result);
     } else {
-      updateResultSheetBar(result, "idle");
+      updateResultCloudBar(result, "idle");
       showToast(
         isAdmin
-          ? `Đã lưu kết quả của "${result.name}" vào Bảng phân công nhóm!`
-          : `Đã ghi nhận bài đánh giá của "${result.name}"! Kết quả sẽ được Admin tổng hợp.`
+          ? `Đã lưu kết quả của "${result.name}" vào lịch sử cục bộ!`
+          : `Đã ghi nhận bài đánh giá của "${result.name}"!`
       );
     }
   }
 
-  function updateLockedSyncNote(result) {
+  function updateLockedSyncNote(result, state = "idle", detail = "") {
     const noteEl = $("result-locked-sync-note");
     if (!noteEl) return;
     const qCount = result.questionCount ? `${result.questionCount} câu` : "đầy đủ";
-    if (result.syncedToSheet) {
-      noteEl.innerHTML = `Người thực hiện: <strong>${escapeHtml(result.name)}</strong> (${qCount}) · <span style="color:var(--accent-sim); font-weight:700;">Đã đồng bộ lên Google Sheet ✓</span>`;
-    } else if (sheetConfig.webhookUrl) {
+    if (state === "synced" || result.syncedToCloud) {
+      noteEl.innerHTML = `Người thực hiện: <strong>${escapeHtml(result.name)}</strong> (${qCount}) · <span style="color:var(--accent-sim); font-weight:700;">Đã đồng bộ lên Firebase Cloud ✓</span>`;
+    } else if (state === "sending") {
       noteEl.innerHTML = `Người thực hiện: <strong>${escapeHtml(result.name)}</strong> (${qCount}) · Đang gửi dữ liệu lên hệ thống...`;
+    } else if (state === "error") {
+      noteEl.innerHTML = `Người thực hiện: <strong>${escapeHtml(result.name)}</strong> (${qCount}) · <span style="color:#ef4444; font-weight:700;">Chưa gửi được lên Cloud (${escapeHtml(detail || "lỗi mạng")}), đã lưu tạm trên máy.</span>`;
+    } else if (typeof FirebaseDB === "object" && FirebaseDB && FirebaseDB.isReady()) {
+      noteEl.innerHTML = `Người thực hiện: <strong>${escapeHtml(result.name)}</strong> (${qCount}) · Đang đồng bộ lên hệ thống...`;
     } else {
-      noteEl.innerHTML = `Người thực hiện: <strong>${escapeHtml(result.name)}</strong> (${qCount}) · Đã lưu vào hệ thống chờ Admin xem.`;
+      noteEl.innerHTML = `Người thực hiện: <strong>${escapeHtml(result.name)}</strong> (${qCount}) · Đã lưu cục bộ trên máy này (Admin chưa cấu hình Firebase trong config.js).`;
     }
   }
 
@@ -1323,7 +1304,7 @@ function doGet() {
     $("result-strengths").innerHTML = primary.strengths.map((s) => `<li>${s}</li>`).join("");
     $("result-tasks").innerHTML = primary.tasks.map((t) => `<li>${t}</li>`).join("");
     $("result-watchout").textContent = primary.watchout;
-    updateResultSheetBar(result, result.syncedToSheet ? "synced" : "idle");
+    updateResultCloudBar(result, result.syncedToCloud ? "synced" : "idle");
   }
 
   function clearAdminResultDetails() {
@@ -1545,10 +1526,11 @@ function doGet() {
     $("team-admin-lock").classList.add("hidden");
     $("team-admin-area").classList.remove("hidden");
 
+    const allEntries = getAllAssessments();
     const empty = $("team-empty-state");
     const content = $("team-content");
 
-    if (teamMembers.length === 0) {
+    if (allEntries.length === 0) {
       empty.classList.remove("hidden");
       content.classList.add("hidden");
       return;
@@ -1557,11 +1539,12 @@ function doGet() {
     empty.classList.add("hidden");
     content.classList.remove("hidden");
 
-    const { assignments, avgFit } = computeOptimalAssignment(teamMembers);
+    const uniqueMembers = getLatestUniqueMembers(allEntries);
+    const { assignments, avgFit } = computeOptimalAssignment(uniqueMembers);
     $("team-fit-score").textContent =
-      teamMembers.length >= 3
+      uniqueMembers.length >= 3
         ? `ĐỘ KHỚP ĐỘI HÌNH TỐI ƯU: ${avgFit}% / VỊ TRÍ`
-        : `CHẾ ĐỘ ${teamMembers.length} NGƯỜI (KIÊM NHIỆM)`;
+        : `CHẾ ĐỘ ${uniqueMembers.length} NGƯỜI (KIÊM NHIỆM)`;
 
     const assignGrid = $("team-assignment-grid");
     assignGrid.innerHTML = ROLE_IDS.map((roleId) => {
@@ -1569,11 +1552,11 @@ function doGet() {
       const member = assignments[roleId];
       const pct = member.percents[roleId];
       const note =
-        teamMembers.length >= 3
+        uniqueMembers.length >= 3
           ? member.primaryRole === roleId
             ? `Sở trường số 1 của ${member.name} khớp hoàn hảo với vai trò này.`
             : `Tối ưu tổng thể cho cả nhóm nhờ mức tương thích ${pct}% ở mảng này.`
-          : `Hiện có ${teamMembers.length} thành viên — ${member.name} đạt điểm cao nhất cho mảng này.`;
+          : `Hiện có ${uniqueMembers.length} thành viên — ${member.name} đạt điểm cao nhất cho mảng này.`;
 
       return `
         <div class="assign-card" style="--role-color:${role.colorVar}; --role-soft:${role.softVar};">
@@ -1585,15 +1568,34 @@ function doGet() {
       `;
     }).join("");
 
-    $("team-member-summary").textContent = `Tổng cộng ${teamMembers.length} thành viên đã tham gia`;
+    const query = historySearchQuery.trim().toLowerCase();
+    const filteredEntries = query
+      ? allEntries.filter((m) => m.name.toLowerCase().includes(query))
+      : allEntries;
+
+    $("team-member-summary").textContent = query
+      ? `Hiển thị ${filteredEntries.length} / ${allEntries.length} lượt làm bài (${uniqueMembers.length} thành viên)`
+      : `Tổng cộng ${allEntries.length} lượt làm bài · ${uniqueMembers.length} thành viên`;
 
     const tbody = $("team-table-body");
-    tbody.innerHTML = teamMembers
+    if (filteredEntries.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; padding: 24px; color: var(--text-muted);">Không tìm thấy lượt làm bài nào khớp với "${escapeHtml(historySearchQuery)}".</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = filteredEntries
       .map((m) => {
-        const pr = ROLES[m.primaryRole];
+        const pr = ROLES[m.primaryRole] || ROLES.report;
+        const badgeClass = m.isDemo ? "demo" : m.syncedToCloud ? "ok" : "pending";
+        const badgeText = m.isDemo ? "Mẫu" : m.syncedToCloud ? "Firebase" : "Cục bộ";
+        const timeStr = m.timeText || formatDateTime(m.timestamp);
+        const qCountStr = m.questionCount ? `${m.questionCount} câu` : "—";
+
         return `
           <tr>
+            <td class="time-cell">${escapeHtml(timeStr)}</td>
             <td><strong>${escapeHtml(m.name)}</strong></td>
+            <td>${escapeHtml(qCountStr)}</td>
             <td class="col-report"><strong>${m.percents.report}%</strong></td>
             <td class="col-code"><strong>${m.percents.code}%</strong></td>
             <td class="col-sim"><strong>${m.percents.sim}%</strong></td>
@@ -1603,38 +1605,72 @@ function doGet() {
               </span>
             </td>
             <td>
-              <span class="sync-badge ${m.syncedToSheet ? "ok" : "pending"}">
-                ${m.syncedToSheet ? "Đã lưu Sheet" : "Cục bộ"}
+              <span class="sync-badge ${badgeClass}">
+                ${badgeText}
               </span>
             </td>
             <td>
-              <button type="button" class="btn-del" data-del-id="${m.id}">Xóa</button>
+              <div class="row-actions">
+                <button type="button" class="btn-view" data-view-id="${escapeHtml(m.id)}">Xem</button>
+                <button type="button" class="btn-del" data-del-id="${escapeHtml(m.id)}" data-cloud-id="${escapeHtml(m.cloudId || "")}">Xóa</button>
+              </div>
             </td>
           </tr>
         `;
       })
       .join("");
 
-    tbody.querySelectorAll(".btn-del").forEach((btn) => {
+    tbody.querySelectorAll(".btn-view").forEach((btn) => {
       btn.addEventListener("click", () => {
+        const id = btn.dataset.viewId;
+        const entry = allEntries.find((x) => x.id === id);
+        if (!entry) return;
+        lastResult = entry;
+        switchTab("quiz");
+        renderQuizResult(entry);
+      });
+    });
+
+    tbody.querySelectorAll(".btn-del").forEach((btn) => {
+      btn.addEventListener("click", async () => {
         const id = btn.dataset.delId;
-        teamMembers = teamMembers.filter((m) => m.id !== id);
-        saveTeamToStorage();
-        renderTeamTab();
+        const cloudId = btn.dataset.cloudId;
+        btn.disabled = true;
+        try {
+          if (cloudId && typeof FirebaseDB === "object" && FirebaseDB && FirebaseDB.isReady()) {
+            await FirebaseDB.deleteAssessment(cloudId);
+          }
+          localAssessments = localAssessments.filter((m) => m.id !== id && (!cloudId || m.cloudId !== cloudId));
+          cloudAssessments = cloudAssessments.filter((m) => m.id !== id && (!cloudId || m.cloudId !== cloudId));
+          saveLocalAssessments();
+          renderTeamTab();
+          showToast("Đã xóa lượt đánh giá.");
+        } catch (err) {
+          btn.disabled = false;
+          showToast(`Không xóa được trên Firebase: ${err.message || err}`);
+        }
       });
     });
   }
 
   function loadDemoTeam() {
+    const existingAll = getAllAssessments();
     DEMO_TEAM_MEMBERS.forEach((demo) => {
-      const exists = teamMembers.some(
+      const exists = existingAll.some(
         (m) => m.name.toLowerCase() === demo.name.toLowerCase()
       );
       if (!exists) {
-        teamMembers.push({ ...demo });
+        localAssessments.push(
+          normalizeEntry({
+            ...demo,
+            isDemo: true,
+            syncedToCloud: false,
+            questionCount: 24
+          })
+        );
       }
     });
-    saveTeamToStorage();
+    saveLocalAssessments();
     renderTeamTab();
     showToast("Đã nạp nhóm mẫu 3 thành viên (Minh Anh, Quốc Bảo, Thảo Vy)!");
   }
@@ -1651,12 +1687,34 @@ function doGet() {
     $("team-add-member").addEventListener("click", openNewTest);
     $("empty-start-quiz").addEventListener("click", openNewTest);
 
-    $("team-clear-all").addEventListener("click", () => {
-      if (teamMembers.length === 0) return;
-      teamMembers = [];
-      saveTeamToStorage();
+    $("history-search-input").addEventListener("input", (e) => {
+      historySearchQuery = e.target.value || "";
       renderTeamTab();
-      showToast("Đã xóa toàn bộ danh sách nhóm.");
+    });
+
+    $("team-clear-all").addEventListener("click", async () => {
+      const entries = getAllAssessments();
+      if (entries.length === 0) return;
+      const hasCloud = entries.some((m) => m.cloudId);
+      const ok = window.confirm(
+        hasCloud
+          ? `Xác nhận xóa toàn bộ ${entries.length} lượt làm bài (bao gồm cả dữ liệu trên Firebase Cloud)?`
+          : `Xác nhận xóa toàn bộ ${entries.length} lượt làm bài cục bộ?`
+      );
+      if (!ok) return;
+
+      try {
+        if (hasCloud && typeof FirebaseDB === "object" && FirebaseDB && FirebaseDB.isReady()) {
+          await FirebaseDB.clearAllAssessments();
+        }
+        localAssessments = [];
+        cloudAssessments = [];
+        saveLocalAssessments();
+        renderTeamTab();
+        showToast("Đã xóa toàn bộ lịch sử đánh giá.");
+      } catch (err) {
+        showToast(`Lỗi khi xóa dữ liệu trên Firebase: ${err.message || err}`);
+      }
     });
   }
 
@@ -1664,7 +1722,7 @@ function doGet() {
   function init() {
     initTheme();
     initNameGate();
-    initSheetIntegration();
+    initFirebaseIntegration();
     initNavigation();
     renderRolesOverview();
     initQuizEvents();
